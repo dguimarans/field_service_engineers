@@ -82,11 +82,12 @@ field_service_engineers/
 |   +-- scenario1.txt             # Maintenance only (420 jobs)
 |   +-- scenario2.txt             # Maintenance only (620 jobs)
 |   +-- scenario3.txt             # Maintenance + repairs (420 + 200 jobs)
+|   +-- scenario4.txt             # Maintenance + medium/high-priority repairs (420 + 180 + 20 jobs)
 |   +-- scenario5.txt             # Maintenance + collaborations (420 jobs)
 |   +-- scenario6.txt             # Maintenance + collaborations (620 jobs)
-|   +-- FSE_Scenario_*_*.csv      # Extended data files (not used by current solver)
+|   +-- scenario7.txt             # Maintenance + repairs + collaborations (420 + 200 jobs)
+|   +-- scenario8.txt             # Maintenance + medium/high-priority repairs + collaborations
 |
-+-- FSE_COR.pdf                   # Research paper draft
 +-- README.md                     # This file
 ```
 
@@ -220,17 +221,20 @@ The Real-Time Field Service Engineer Scheduling Problem with Emergencies and Col
 
 ## Test Scenarios
 
-The repository includes **5 working text-format scenarios**:
+The repository includes the **8 scenarios** described in the research, all in the text format read by the solver:
 
-| Scenario | Maintenance Jobs | Repair Callbacks | Collaborations | Description |
+| Scenario | Planned Jobs | Repair Callbacks | Collaborations | Description |
 |----------|-----------------|------------------|----------------|-------------|
 | 1 | 420 | 0 | No | Baseline maintenance only |
-| 2 | 620 | 0 | No | Higher volume maintenance |
-| 3 | 420 | 200 | No | Maintenance + medium-priority repairs |
-| 5 | 420 | 0 | Yes (~5%) | Maintenance with collaborative jobs |
-| 6 | 620 | 0 | Yes (~5%) | Higher volume with collaborations |
+| 2 | 620 | 0 | No | Maintenance plus the scenario 3 repairs, all known in advance |
+| 3 | 420 | 200 (medium) | No | Maintenance + medium-priority repairs |
+| 4 | 420 | 180 (medium) + 20 (high) | No | As scenario 3, with 20 repairs flagged high priority |
+| 5 | 420 | 0 | 20 pairs | Maintenance with collaborative jobs |
+| 6 | 620 | 0 | 20 pairs (+10, see below) | Scenario 2 with collaborations |
+| 7 | 420 | 200 (medium) | 20 pairs | Scenario 3 with collaborations |
+| 8 | 420 | 180 (medium) + 20 (high) | 20 pairs | Scenario 4 with collaborations |
 
-**Note**: Scenario 4 (with high-priority emergencies) and scenarios 7-8 exist only as CSV data files and are not integrated with the current solver. The paper describes 8 scenarios, but only 5 are implemented in the working text format.
+All scenarios were generated in 2016 from spreadsheet workbooks that are not part of this repository; scenarios 4, 7 and 8 were converted to the text format in 2026. Collaborations only pair maintenance jobs: the source data also flags 10 repair callbacks as collaborative, but their partner jobs are missing from the source data.
 
 ### Scenario File Format
 
@@ -278,23 +282,24 @@ Tab-separated file with 4 columns:
 
 ## Performance
 
-Tested on Intel i5 1.8 GHz, 4 GB RAM, OS X 10.11.4:
+Results for the scenarios that reproduce the 2016 results (all run in well under 1 second). Solution cost is working + travel + waiting time, in minutes:
 
-| Scenario | Jobs | Callbacks | CPU Time | Routes | FSEs Used |
-|----------|------|-----------|----------|--------|-----------|
-| 1 | 420 | 0 | < 1 sec | ~120 | 6 |
-| 2 | 620 | 0 | < 1 sec | ~135 | 7 |
-| 3 | 420 | 200 | < 1 sec | ~179 | 9 |
-| 5 | 420 | 0 | < 1 sec | ~121 | 7 |
-| 6 | 620 | 0 | < 1 sec | ~136 | 7 |
+| Scenario | FSEs | Routes | Travel | Waiting | Solution Cost |
+|----------|------|--------|--------|---------|---------------|
+| 1 | 6 | 120 | 869 | 0 | 54252 |
+| 2 | 7 | 135 | 1219 | 0 | 62138 |
+| 5 | 7 | 121 | 890 | 63 | 54336 |
+| 6 | 7 | 136 | 1217 | 88 | 62224 |
+
+Results for the scenarios with repair callbacks (3, 4, 7, 8) are affected by open issues and are not reported here.
 
 ## Known Limitations
 
 ### Implementation Gaps
 
-1. **Incomplete scenarios**: Scenarios 4, 7, 8 (high-priority emergencies + collaborations) are not fully implemented as text-format scenarios
-2. **CSV data unused**: Extended scenario data (skills, equipment, preferences) exists but is not loaded by the solver
-3. **Single-objective**: Objectives are handled lexicographically, not as true multi-objective optimization
+Known bugs and missing features are tracked in the repository's [GitHub issues](https://github.com/dguimarans/field_service_engineers/issues).
+
+1. **Single-objective**: Objectives are handled lexicographically, not as true multi-objective optimization
 
 ### Code Quality
 
@@ -349,27 +354,7 @@ If you use this code in your research, please cite:
 
 ## License
 
-MIT License
-
-Copyright (c) 2016 Hanna Grzybowska and Daniel Guimarans
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+This project is released under the MIT License. See [LICENSE](LICENSE) for details.
 
 ## Acknowledgments
 
