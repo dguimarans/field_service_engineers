@@ -50,6 +50,7 @@ public class RunTest {
 			}
 		}
 		System.out.println("FSEs:\t" + fses);
+		CallbackStats.print(instance, solution, simulation);
 		
 		SolutionChecker checker = new SolutionChecker(instance);
 		ArrayList<String> violations = checker.check(solution);

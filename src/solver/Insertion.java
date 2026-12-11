@@ -401,7 +401,7 @@ public class Insertion {
 		ArrayList<Integer> feasible = new ArrayList<Integer>();
 		for(Integer task : tasksByLocation.get(currentPosition)) {
 			if(tasksToSchedule.contains(task)
-					&& route.getLastEndTime() + instance.getTravTime(currentPosition, currentPosition) + instance.getTask(task).getDuration() <= route.getCapacityTime())
+					&& route.getLastEndTime() + instance.getTravTime(currentPosition, currentPosition) + getTaskOrCallback(task).getDuration() <= route.getCapacityTime())
 				feasible.add(task);
 		}
 		feasible.addAll(getFeasibleTasksToSchedule(tasksToSchedule, currentPosition, route.getLastEndTime(), route.getCapacityTime()));
@@ -428,38 +428,87 @@ public class Insertion {
 	// A candidate route that results from inserting a callback into an existing route
 	private static class Candidate {
 		int routeIndex;
+		Route old;
 		Route route;
 		int travelFromCurrent;
+		int callbackStart;
 		ArrayList<Integer> displaced;
 		boolean feasible;
+		
+		// Build parameters
+		int prefixLast;		// index of the last job of the old route that stays before the callback (-1: none)
+		int cutEnd = -1;	// end time of the last job of the prefix if it is suspended (-1: not suspended)
+		ArrayList<Integer> kept;
+		int position;
+		int startLocation;
+		int suspendedJob = -1;
+		int remainder;
+	}
+	
+	private int suspensions = 0;
+	private int dummiesCreated = 0;
+	private Hashtable<Integer, int[]> callTimes = new Hashtable<Integer, int[]>();
+	
+	public int getSuspensions() {
+		return suspensions;
+	}
+	
+	public int getDummiesCreated() {
+		return dummiesCreated;
+	}
+	
+	// Day and local time (after any deferral) at which each callback was handled
+	public Hashtable<Integer, int[]> getCallTimes() {
+		return callTimes;
 	}
 
 	// Schedules a callback that occurs on working day dayEvent at local time t (minutes since shift start).
 	// Returns the planned tasks that were displaced and could not be rescheduled in the same route,
 	// or null if the callback cannot be served on that day.
 	public ArrayList<Integer> scheduleCallback(Solution solution, Task callback, int dayEvent, int t) {
+		callTimes.put(callback.getTaskID(), new int[] { dayEvent, t });
+		boolean high = callback.getPriority() == 3;
 		ArrayList<Integer> affectedRoutes = solution.getRoutesByDay(dayEvent);
 
 		Candidate best = null;
 		for(Integer routeIndex : affectedRoutes) {
 			Route old = solution.getRoutes().get(routeIndex);
 			if(old.getRouteTasks().isEmpty()) continue;
-			Candidate cand = buildCandidate(old, routeIndex, callback, t);
+			Candidate cand = buildCandidate(old, routeIndex, callback, t, high);
 			if(!cand.feasible) continue;
-			if(best == null || cand.travelFromCurrent < best.travelFromCurrent
-					|| (cand.travelFromCurrent == best.travelFromCurrent && cand.routeIndex < best.routeIndex))
-				best = cand;
+			boolean better;
+			if(best == null) better = true;
+			else if(high && cand.callbackStart != best.callbackStart) better = cand.callbackStart < best.callbackStart;
+			else if(cand.travelFromCurrent != best.travelFromCurrent) better = cand.travelFromCurrent < best.travelFromCurrent;
+			else better = cand.routeIndex < best.routeIndex;
+			if(better) best = cand;
 		}
 
 		ArrayList<Integer> tasksToSchedule = new ArrayList<Integer>();
 
 		if(best != null) {
 			tasksToSchedule = best.displaced;
-			Route route = fillGaps(best.route, tasksToSchedule, callback.getTaskID());
+			Route chosen = best.route;
+			int dummyId = -1;
+			boolean dummyPending = false;
+			if(best.suspendedJob >= 0) {
+				// The remaining part of the suspended job becomes a dummy job
+				suspensions++;
+				Task job = getTaskOrCallback(best.suspendedJob);
+				dummyId = instance.addDummyTask(best.suspendedJob, job.getLocation(), best.remainder);
+				tasksByLocation.get(job.getLocation()).add(dummyId);
+				dummiesCreated++;
+				Route withDummy = tryBuild(best, callback, t, best.position, dummyId);
+				if(withDummy != null && withDummy.getLastEndTime() <= withDummy.getCapacityTime()) chosen = withDummy;
+				else dummyPending = true;
+				System.out.println("Job " + best.suspendedJob + " suspended at " + t + ", dummy " + dummyId + " (" + best.remainder + " min) created");
+			}
+			Route route = fillGaps(chosen, tasksToSchedule, callback.getTaskID());
 			solution.getRoutes().set(best.routeIndex, route);
 			this.lastSelectedRoute = best.routeIndex;
 			int lastTaskIndex = route.getRouteTasks().get(route.getRouteTasks().size() - 1);
 			completeRouteForwardCallback(route, tasksToSchedule, getTaskOrCallback(lastTaskIndex).getLocation());
+			if(dummyPending) placeDummyLater(solution, dummyId, dayEvent, best.routeIndex, tasksToSchedule);
 			if(!tasksToSchedule.isEmpty()) System.out.println("Displaced tasks remaining: " + tasksToSchedule);
 		} else {
 			// No route of this day can serve the callback: create a new route for a free FSE
@@ -479,10 +528,12 @@ public class Insertion {
 		return tasksToSchedule;
 	}
 	
-	private Candidate buildCandidate(Route old, int routeIndex, Task callback, int t) {
+	private Candidate buildCandidate(Route old, int routeIndex, Task callback, int t, boolean high) {
 		Candidate cand = new Candidate();
 		cand.routeIndex = routeIndex;
+		cand.old = old;
 		cand.displaced = new ArrayList<Integer>();
+		cand.kept = new ArrayList<Integer>();
 		
 		ArrayList<Integer> tasks = old.getRouteTasks();
 		
@@ -491,27 +542,60 @@ public class Insertion {
 		for(int i = 0; i < tasks.size(); i++)
 			if(old.getStartTimes().get(i) <= t) current = i;
 		
-		// Items after the current task: callbacks and collaborative tasks are kept (collaborative tasks are
-		// pinned to their original start), the other planned tasks are displaced
-		ArrayList<Integer> kept = new ArrayList<Integer>();
-		int firstPosition = 0;
-		for(int i = current + 1; i < tasks.size(); i++) {
-			if(instance.getCallbacks().containsKey(tasks.get(i))) {
-				kept.add(i);
-				firstPosition = kept.size();
-			} else if(instance.getCollaborations().containsKey(tasks.get(i))) {
-				kept.add(i);
-			} else cand.displaced.add(tasks.get(i));
+		// A high priority callback suspends a planned (maintenance) job in progress. A job that has not started
+		// yet is simply displaced. Collaborative jobs and callbacks are never suspended.
+		int currentId = tasks.get(current);
+		boolean suspendable = high && !instance.getCallbacks().containsKey(currentId)
+				&& !instance.getCollaborations().containsKey(currentId);
+		boolean notStarted = suspendable && old.getStartTimes().get(current) >= t;
+		boolean suspend = suspendable && !notStarted && t < old.getEndTimes().get(current);
+		
+		int scanFrom = current + 1;
+		cand.prefixLast = current;
+		if(notStarted) {
+			cand.prefixLast = current - 1;
+			scanFrom = current;
+		} else if(suspend) {
+			cand.cutEnd = t;
+			cand.suspendedJob = currentId;
+			cand.remainder = old.getEndTimes().get(current) - t;
 		}
 		
-		cand.travelFromCurrent = instance.getTravTime(getTaskOrCallback(tasks.get(current)).getLocation(), callback.getLocation());
+		// Items after the prefix: callbacks and collaborative tasks are kept (collaborative tasks are
+		// pinned to their original start), the other planned tasks are displaced
+		for(int i = scanFrom; i < tasks.size(); i++) {
+			if(instance.getCallbacks().containsKey(tasks.get(i)) || instance.getCollaborations().containsKey(tasks.get(i)))
+				cand.kept.add(i);
+			else cand.displaced.add(tasks.get(i));
+		}
+		
+		// Allowed positions of the new callback among the kept items: medium callbacks go after all kept callbacks
+		// (FIFO); high callbacks go after the high callbacks and before the medium ones
+		int first = 0, last = cand.kept.size();
+		boolean mediumFound = false;
+		for(int k = 0; k < cand.kept.size(); k++) {
+			int id = tasks.get(cand.kept.get(k));
+			if(!instance.getCallbacks().containsKey(id)) continue;
+			boolean keptHigh = instance.getCallback(id).getPriority() == 3;
+			if(!high || keptHigh) first = k + 1;
+			if(high && !keptHigh && !mediumFound) {
+				mediumFound = true;
+				last = k;
+			}
+		}
+		if(last < first) last = first;
+		
+		cand.startLocation = getTaskOrCallback(tasks.get(0)).getLocation();
+		int currentLocation = cand.prefixLast >= 0 ? getTaskOrCallback(tasks.get(cand.prefixLast)).getLocation() : cand.startLocation;
+		cand.travelFromCurrent = instance.getTravTime(currentLocation, callback.getLocation());
 		cand.feasible = false;
 		
-		// The callback goes after the last kept callback, at the earliest position that keeps pinned tasks at their start
-		for(int position = firstPosition; position <= kept.size(); position++) {
-			Route route = tryBuild(old, current, kept, position, callback, t);
+		// Earliest position that keeps the pinned tasks at their start
+		for(int position = first; position <= last; position++) {
+			Route route = tryBuild(cand, callback, t, position, -1);
 			if(route != null) {
 				cand.route = route;
+				cand.position = position;
 				cand.feasible = route.getLastEndTime() <= route.getCapacityTime();
 				break;
 			}
@@ -519,8 +603,9 @@ public class Insertion {
 		return cand;
 	}
 	
-	// Fills the waiting gaps that precede pinned collaborative tasks placed after the new callback with displaced
-	// tasks (nearest first, same location included), as long as the pinned task still starts at its start time.
+	// Fills the waiting gaps that precede the items placed after the new callback (pinned collaborative tasks, dummy,
+	// pending callbacks) with displaced tasks (nearest first, same location included), as long as these items
+	// still start at their start time.
 	private Route fillGaps(Route old, ArrayList<Integer> displaced, int callbackId) {
 		ArrayList<Integer> tasks = old.getRouteTasks();
 		int callbackPosition = tasks.indexOf(callbackId);
@@ -534,21 +619,21 @@ public class Insertion {
 		for(int k = 0; k < tasks.size(); k++) {
 			Task task = getTaskOrCallback(tasks.get(k));
 			if(k > callbackPosition) {
-				// gap before a pinned task
-				int pinnedStart = old.getStartTimes().get(k);
+				// gap before the next item
+				int nextStart = old.getStartTimes().get(k);
 				while(true) {
 					int bestTask = -1, bestTravel = Integer.MAX_VALUE;
 					for(Integer candidate : displaced) {
-						Task data = instance.getTask(candidate);
+						Task data = getTaskOrCallback(candidate);
 						int trav = instance.getTravTime(lastLocation, data.getLocation());
 						int end = route.getLastEndTime() + trav + data.getDuration();
-						if(end + instance.getTravTime(data.getLocation(), task.getLocation()) <= pinnedStart && trav < bestTravel) {
+						if(end + instance.getTravTime(data.getLocation(), task.getLocation()) <= nextStart && trav < bestTravel) {
 							bestTravel = trav;
 							bestTask = candidate;
 						}
 					}
 					if(bestTask < 0) break;
-					Task data = instance.getTask(bestTask);
+					Task data = getTaskOrCallback(bestTask);
 					route.addTask(bestTask, instance.getDistance(lastLocation, data.getLocation()), bestTravel, 0, data.getDuration());
 					lastLocation = data.getLocation();
 					displaced.remove((Integer) bestTask);
@@ -560,40 +645,64 @@ public class Insertion {
 				travTime = instance.getTravTime(lastLocation, task.getLocation());
 			}
 			int arrival = route.getLastEndTime() + travTime;
-			route.addTask(tasks.get(k), distance, travTime, old.getStartTimes().get(k) - arrival, task.getDuration());
+			int duration = old.getEndTimes().get(k) - old.getStartTimes().get(k);
+			route.addTask(tasks.get(k), distance, travTime, old.getStartTimes().get(k) - arrival, duration);
 			lastLocation = task.getLocation();
 		}
 		return route;
 	}
 	
-	// Builds the route: prefix up to the current task, kept items, with the new callback inserted before kept[position].
+	// Builds the route: prefix up to the last kept job (possibly cut by a suspension), kept items, the new callback
+	// before kept[position] and, if dummyId >= 0, the dummy right after the last callback.
 	// Returns null if a pinned collaborative task could not start at its original start time.
-	private Route tryBuild(Route old, int current, ArrayList<Integer> kept, int position, Task callback, int t) {
+	private Route tryBuild(Candidate c, Task callback, int t, int position, int dummyId) {
+		Route old = c.old;
 		ArrayList<Integer> tasks = old.getRouteTasks();
 		
 		Route route = new Route(old.getCapacityTime());
 		route.setCollaborative(old.isCollaborative());
 		route.setStartOffset(old.getStartOffset());
 		
+		// Order of the items: index in the old route, -1 for the new callback, -2 for the dummy
+		ArrayList<Integer> order = new ArrayList<Integer>();
+		for(int i = 0; i <= c.prefixLast; i++) order.add(i);
+		for(int k = 0; k < position; k++) order.add(c.kept.get(k));
+		order.add(-1);
+		for(int k = position; k < c.kept.size(); k++) order.add(c.kept.get(k));
+		if(dummyId >= 0) {
+			int lastCallback = c.prefixLast;
+			for(int k = c.prefixLast + 1; k < order.size(); k++)
+				if(order.get(k) == -1 || (order.get(k) >= 0 && instance.getCallbacks().containsKey(tasks.get(order.get(k)))))
+					lastCallback = k;
+			order.add(lastCallback + 1, -2);
+		}
+		
 		int lastLocation = -1;
-		int total = current + 1 + kept.size() + 1;
-		for(int k = 0; k < total; k++) {
-			int id, originalStart;
+		if(c.prefixLast < 0) {
+			// The FSE is at the location of the first job and has not worked yet
+			route.setStartOffset(t);
+			lastLocation = c.startLocation;
+		}
+		
+		for(int k = 0; k < order.size(); k++) {
+			int o = order.get(k);
+			int id, duration, originalStart = -1;
 			boolean pinned = false;
-			if(k <= current) {
-				id = tasks.get(k);
-				originalStart = old.getStartTimes().get(k);
-			} else if(k - current - 1 == position) {
+			if(o >= 0) {
+				id = tasks.get(o);
+				originalStart = old.getStartTimes().get(o);
+				duration = old.getEndTimes().get(o) - originalStart;
+				if(o == c.prefixLast && c.cutEnd >= 0) duration = c.cutEnd - originalStart;
+				pinned = o > c.prefixLast && instance.getCollaborations().containsKey(id);
+			} else if(o == -1) {
 				id = callback.getTaskID();
-				originalStart = -1;
+				duration = callback.getDuration();
 			} else {
-				int keptIndex = k - current - 1 - (k - current - 1 > position ? 1 : 0);
-				int i = kept.get(keptIndex);
-				id = tasks.get(i);
-				originalStart = old.getStartTimes().get(i);
-				pinned = instance.getCollaborations().containsKey(id);
+				id = dummyId;
+				duration = instance.getDummy(dummyId).getDuration();
 			}
 			Task task = getTaskOrCallback(id);
+			
 			int distance = 0, travTime = 0;
 			if(lastLocation >= 0) {
 				distance = instance.getDistance(lastLocation, task.getLocation());
@@ -601,12 +710,97 @@ public class Insertion {
 			}
 			int arrival = route.getLastEndTime() + travTime;
 			int start;
-			if(originalStart < 0) start = Math.max(arrival, t + travTime); // the callback was unknown before t
-			else {
+			int redirection = 0;
+			if(o == -1) {
+				// The callback was unknown before t, so it cannot start before t + travel time
+				start = Math.max(arrival, t + travTime);
+				c.callbackStart = start;
+				// An FSE that finished its job and was travelling to the next one is redirected: the time
+				// already spent travelling counts as travel time instead of waiting time
+				if(k == c.prefixLast + 1 && c.prefixLast >= 0 && c.cutEnd < 0 && c.prefixLast + 1 < tasks.size()) {
+					int nextLocation = getTaskOrCallback(tasks.get(c.prefixLast + 1)).getLocation();
+					redirection = Math.max(0, Math.min(t - old.getEndTimes().get(c.prefixLast), instance.getTravTime(lastLocation, nextLocation)));
+					redirection = Math.min(redirection, start - arrival);
+				}
+			} else if(o == -2) {
+				start = arrival;
+			} else {
 				if(pinned && arrival > originalStart) return null;
 				start = Math.max(arrival, originalStart);
 			}
-			route.addTask(id, distance, travTime, start - arrival, task.getDuration());
+			route.addTask(id, distance, travTime + redirection, start - arrival - redirection, duration);
+			lastLocation = task.getLocation();
+		}
+		return route;
+	}
+	
+	// The dummy job did not fit in the route: it becomes the first job of the same FSE on the next working day
+	// (or of the first following day on which it can be inserted). If there is none, it is returned as displaced task.
+	private void placeDummyLater(Solution solution, int dummyId, int day, int selectedRoute, ArrayList<Integer> displacedOut) {
+		int[][] matrix = solution.getResourceDayRoute();
+		int days = matrix[0].length;
+		int resource = -1;
+		for(int r = 0; r < matrix.length; r++)
+			if(matrix[r][day] == selectedRoute) resource = r;
+		
+		Task dummy = instance.getDummy(dummyId);
+		for(int d = day + 1; resource >= 0 && d < days; d++) {
+			int routeIndex = matrix[resource][d];
+			if(routeIndex < 0) {
+				Route route = new Route(instance.getShiftDuration());
+				route.addTask(dummyId, 0, 0, 0, dummy.getDuration());
+				solution.getRoutes().add(route);
+				matrix[resource][d] = solution.getRoutes().size() - 1;
+				solution.getRoutesByDay(d).add(solution.getRoutes().size() - 1);
+				displacedRoutesCreated++;
+				System.out.println("  Dummy " + dummyId + " placed in new route " + matrix[resource][d] + " on day " + d);
+				return;
+			}
+			ArrayList<Integer> displaced = new ArrayList<Integer>();
+			Route rebuilt = insertFront(solution.getRoutes().get(routeIndex), dummyId, displaced);
+			if(rebuilt == null) continue;
+			solution.getRoutes().set(routeIndex, rebuilt);
+			System.out.println("  Dummy " + dummyId + " placed first in route " + routeIndex + " on day " + d);
+			if(!displaced.isEmpty()) rescheduleDisplaced(solution, displaced, d, 0, routeIndex);
+			return;
+		}
+		displacedOut.add(dummyId);
+	}
+	
+	// Inserts a job at the front of a route. Planned tasks that no longer fit are displaced; callbacks may start
+	// later but not earlier than before; collaborative tasks keep their start. Returns null if impossible.
+	private Route insertFront(Route old, int jobId, ArrayList<Integer> displacedOut) {
+		ArrayList<Integer> tasks = old.getRouteTasks();
+		Route route = new Route(old.getCapacityTime());
+		route.setCollaborative(old.isCollaborative());
+		route.setStartOffset(old.getStartOffset());
+		
+		Task job = getTaskOrCallback(jobId);
+		if(route.getLastEndTime() + job.getDuration() > route.getCapacityTime()) return null;
+		route.addTask(jobId, 0, 0, 0, job.getDuration());
+		int lastLocation = job.getLocation();
+		
+		for(int i = 0; i < tasks.size(); i++) {
+			int id = tasks.get(i);
+			Task task = getTaskOrCallback(id);
+			int duration = old.getEndTimes().get(i) - old.getStartTimes().get(i);
+			int travTime = instance.getTravTime(lastLocation, task.getLocation());
+			int arrival = route.getLastEndTime() + travTime;
+			int start;
+			if(instance.getCollaborations().containsKey(id)) {
+				if(arrival > old.getStartTimes().get(i)) return null;
+				start = old.getStartTimes().get(i);
+			} else if(instance.getCallbacks().containsKey(id)) {
+				start = Math.max(arrival, old.getStartTimes().get(i));
+				if(start + duration > route.getCapacityTime()) return null;
+			} else {
+				start = arrival;
+				if(start + duration > route.getCapacityTime()) {
+					displacedOut.add(id);
+					continue;
+				}
+			}
+			route.addTask(id, instance.getDistance(lastLocation, task.getLocation()), travTime, start - arrival, duration);
 			lastLocation = task.getLocation();
 		}
 		return route;
@@ -634,6 +828,31 @@ public class Insertion {
 		return false;
 	}
 	
+	// Cost (travel + waiting) of the cheapest feasible append of one of the tasks, or Integer.MAX_VALUE
+	private int bestAppendCost(Route route, ArrayList<Integer> tasks, int minStart) {
+		int task = bestAppendTask(route, tasks, minStart);
+		if(task < 0) return Integer.MAX_VALUE;
+		Task data = getTaskOrCallback(task);
+		int lastLocation = getTaskOrCallback(route.getRouteTasks().get(route.getRouteTasks().size() - 1)).getLocation();
+		int trav = instance.getTravTime(lastLocation, data.getLocation());
+		return Math.max(route.getLastEndTime() + trav, minStart + trav) - route.getLastEndTime();
+	}
+	
+	private int bestAppendTask(Route route, ArrayList<Integer> tasks, int minStart) {
+		int lastLocation = getTaskOrCallback(route.getRouteTasks().get(route.getRouteTasks().size() - 1)).getLocation();
+		int bestTask = -1, bestCost = Integer.MAX_VALUE;
+		for(Integer task : tasks) {
+			Task data = getTaskOrCallback(task);
+			int trav = instance.getTravTime(lastLocation, data.getLocation());
+			int start = Math.max(route.getLastEndTime() + trav, minStart + trav);
+			if(start + data.getDuration() <= route.getCapacityTime() && start - route.getLastEndTime() < bestCost) {
+				bestCost = start - route.getLastEndTime();
+				bestTask = task;
+			}
+		}
+		return bestTask;
+	}
+	
 	// Appends as many tasks as possible to the end of the route. A task cannot start before minStart;
 	// any gap is added as waiting time. At each step the cheapest (travel + waiting) feasible task is chosen.
 	private int appendTasks(Route route, ArrayList<Integer> tasks, int minStart) {
@@ -642,7 +861,7 @@ public class Insertion {
 			int lastLocation = getTaskOrCallback(route.getRouteTasks().get(route.getRouteTasks().size() - 1)).getLocation();
 			int bestTask = -1, bestCost = Integer.MAX_VALUE;
 			for(Integer task : tasks) {
-				Task data = instance.getTask(task);
+				Task data = getTaskOrCallback(task);
 				int trav = instance.getTravTime(lastLocation, data.getLocation());
 				int start = Math.max(route.getLastEndTime() + trav, minStart + trav);
 				if(start + data.getDuration() <= route.getCapacityTime() && start - route.getLastEndTime() < bestCost) {
@@ -651,7 +870,7 @@ public class Insertion {
 				}
 			}
 			if(bestTask < 0) break;
-			Task data = instance.getTask(bestTask);
+			Task data = getTaskOrCallback(bestTask);
 			int trav = instance.getTravTime(lastLocation, data.getLocation());
 			int start = Math.max(route.getLastEndTime() + trav, minStart + trav);
 			route.addTask(bestTask, instance.getDistance(lastLocation, data.getLocation()), trav,
@@ -684,16 +903,34 @@ public class Insertion {
 				System.out.println("  Displaced tasks appended to route " + routeIndex + " (same FSE, day " + day + ")");
 		}
 		
-		// 2. Other FSEs, same day or subsequent days
+		// 2. Other FSEs, same day or subsequent days. On each day the cheapest (travel + waiting) append over
+		// all routes of the day is chosen first, so FSEs that have been idle since before t are used last.
 		for(int day = dayEvent; day < days && !tasks.isEmpty(); day++) {
-			for(Integer routeIndex : new ArrayList<Integer>(solution.getRoutesByDay(day))) {
-				if(tasks.isEmpty()) break;
-				if(routeIndex == selectedRoute) continue;
-				if(resource >= 0 && matrix[resource][day] == routeIndex) continue;
-				Route route = solution.getRoutes().get(routeIndex);
-				if(route.getRouteTasks().isEmpty()) continue;
-				if(appendTasks(route, tasks, day == dayEvent ? t : 0) > 0)
-					System.out.println("  Displaced tasks appended to route " + routeIndex + " (other FSE, day " + day + ")");
+			boolean appended = true;
+			while(appended && !tasks.isEmpty()) {
+				appended = false;
+				int bestRoute = -1, bestCost = Integer.MAX_VALUE;
+				for(Integer routeIndex : solution.getRoutesByDay(day)) {
+					if(routeIndex == selectedRoute) continue;
+					if(resource >= 0 && matrix[resource][day] == routeIndex) continue;
+					Route route = solution.getRoutes().get(routeIndex);
+					if(route.getRouteTasks().isEmpty()) continue;
+					int cost = bestAppendCost(route, tasks, day == dayEvent ? t : 0);
+					if(cost < bestCost || (cost == bestCost && routeIndex < bestRoute)) {
+						bestCost = cost;
+						bestRoute = routeIndex;
+					}
+				}
+				if(bestRoute >= 0 && bestCost < Integer.MAX_VALUE) {
+					ArrayList<Integer> single = new ArrayList<Integer>();
+					Route route = solution.getRoutes().get(bestRoute);
+					int chosen = bestAppendTask(route, tasks, day == dayEvent ? t : 0);
+					single.add(chosen);
+					tasks.remove((Integer) chosen);
+					appendTasks(route, single, day == dayEvent ? t : 0);
+					System.out.println("  Displaced task " + chosen + " appended to route " + bestRoute + " (other FSE, day " + day + ")");
+					appended = true;
+				}
 			}
 		}
 		
@@ -706,7 +943,7 @@ public class Insertion {
 			}
 			Route route = new Route(instance.getShiftDuration());
 			int first = tasks.remove(0);
-			route.addTask(first, 0, 0, 0, instance.getTask(first).getDuration());
+			route.addTask(first, 0, 0, 0, getTaskOrCallback(first).getDuration());
 			appendTasks(route, tasks, 0);
 			int routeIndex = registerRoute(solution, route, day);
 			displacedRoutesCreated++;
@@ -715,11 +952,11 @@ public class Insertion {
 		
 		// 4. Last resort (no future day left): new routes on the day of the callback, starting at time t
 		while(!tasks.isEmpty() && hasFreeSlot(solution, dayEvent)
-				&& t + instance.getTask(tasks.get(0)).getDuration() <= instance.getShiftDuration()) {
+				&& t + getTaskOrCallback(tasks.get(0)).getDuration() <= instance.getShiftDuration()) {
 			Route route = new Route(instance.getShiftDuration());
 			route.setStartOffset(t);
 			int first = tasks.remove(0);
-			route.addTask(first, 0, 0, 0, instance.getTask(first).getDuration());
+			route.addTask(first, 0, 0, 0, getTaskOrCallback(first).getDuration());
 			appendTasks(route, tasks, t);
 			int routeIndex = registerRoute(solution, route, dayEvent);
 			displacedRoutesCreated++;
@@ -735,6 +972,8 @@ public class Insertion {
 			return instance.getTask(taskId);
 		} else if(instance.getCallbacks().containsKey(taskId)) {
 			return instance.getCallback(taskId);
+		} else if(instance.getDummies().containsKey(taskId)) {
+			return instance.getDummy(taskId);
 		}
 		System.err.println("Task/Callback " + taskId + " not found!");
 		return null;
@@ -1045,7 +1284,7 @@ public class Insertion {
 			ArrayList<Integer> candidateTasks = tasksByLocation.get(rankedLocations[i]);
 			for (int j = 0; j < candidateTasks.size(); j++) {
 				if (consumedTime + instance.getTravTime(currentLocation, rankedLocations[i])
-						+ instance.getTask(candidateTasks.get(j)).getDuration() <= availability
+						+ getTaskOrCallback(candidateTasks.get(j)).getDuration() <= availability
 						&& tasksToSchedule.contains(candidateTasks.get(j))) {
 					feasibleJobs.add(candidateTasks.get(j));
 				}

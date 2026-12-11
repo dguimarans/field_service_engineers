@@ -22,6 +22,7 @@ public class SolutionChecker {
 
 	private Task getTask(int id) {
 		if(instance.getTasks().containsKey(id)) return instance.getTask(id);
+		if(instance.getDummies().containsKey(id)) return instance.getDummy(id);
 		return instance.getCallback(id);
 	}
 
@@ -41,13 +42,28 @@ public class SolutionChecker {
 				routeOf.put(task, r);
 			}
 		}
-		for(Integer id : instance.getTasks().keySet())
+		// Planned tasks may be split by suspensions: the pieces (original id and its dummies) must add up to the duration
+		Hashtable<Integer, Integer> scheduledDuration = new Hashtable<Integer, Integer>();
+		for(Route route : routes) {
+			for(int i = 0; i < route.getRouteTasks().size(); i++) {
+				int id = route.getRouteTasks().get(i);
+				if(!instance.getTasks().containsKey(id) && !instance.getDummies().containsKey(id)) continue;
+				int original = instance.getOriginalTaskId(id);
+				int piece = route.getEndTimes().get(i) - route.getStartTimes().get(i);
+				scheduledDuration.put(original, (scheduledDuration.containsKey(original) ? scheduledDuration.get(original) : 0) + piece);
+			}
+		}
+		for(Integer id : instance.getTasks().keySet()) {
 			if(!count.containsKey(id)) violations.add("Task " + id + " is not scheduled");
+			int duration = scheduledDuration.containsKey(id) ? scheduledDuration.get(id) : 0;
+			if(duration != instance.getTask(id).getDuration())
+				violations.add("Task " + id + " is scheduled for " + duration + " minutes instead of " + instance.getTask(id).getDuration());
+		}
 		for(Integer id : instance.getCallbacks().keySet())
 			if(!count.containsKey(id)) violations.add("Callback " + id + " is not scheduled");
 		for(Integer id : count.keySet()) {
 			if(count.get(id) > 1) violations.add("Task " + id + " is scheduled " + count.get(id) + " times");
-			if(!instance.getTasks().containsKey(id) && !instance.getCallbacks().containsKey(id))
+			if(!instance.getTasks().containsKey(id) && !instance.getCallbacks().containsKey(id) && !instance.getDummies().containsKey(id))
 				violations.add("Unknown task " + id + " in a route");
 		}
 
@@ -65,7 +81,9 @@ public class SolutionChecker {
 			if(route.getStartTimes().get(0) < 0) violations.add("Route " + r + " starts before 0");
 			for(int i = 0; i < n; i++) {
 				Task task = getTask(route.getRouteTasks().get(i));
-				if(route.getEndTimes().get(i) - route.getStartTimes().get(i) != task.getDuration())
+				int piece = route.getEndTimes().get(i) - route.getStartTimes().get(i);
+				boolean split = instance.getTasks().containsKey(task.getTaskID()) || instance.getDummies().containsKey(task.getTaskID());
+				if(split ? (piece < 0 || piece > task.getDuration()) : piece != task.getDuration())
 					violations.add("Route " + r + ": task " + task.getTaskID() + " has wrong duration");
 				if(i > 0) {
 					Task prev = getTask(route.getRouteTasks().get(i - 1));
@@ -97,6 +115,16 @@ public class SolutionChecker {
 				ArrayList<Integer> byDay = solution.getRoutesByDay(mappedDay[r]);
 				if(byDay == null || !byDay.contains(r)) violations.add("Route " + r + " is missing in routesByDay(" + mappedDay[r] + ")");
 			}
+		}
+
+		// A dummy must start after the piece it came from ended
+		for(Integer dummy : instance.getDummies().keySet()) {
+			Integer rd = routeOf.get(dummy), rs = routeOf.get(instance.getDummySource(dummy));
+			if(rd == null || rs == null || mapped[rd] != 1 || mapped[rs] != 1) continue;
+			int startDummy = routes.get(rd).getStartTimes().get(routes.get(rd).getRouteTasks().indexOf(dummy));
+			int endSource = routes.get(rs).getEndTimes().get(routes.get(rs).getRouteTasks().indexOf(instance.getDummySource(dummy)));
+			if(mappedDay[rd] < mappedDay[rs] || (mappedDay[rd] == mappedDay[rs] && startDummy < endSource))
+				violations.add("Dummy " + dummy + " starts before the suspended piece " + instance.getDummySource(dummy) + " ended");
 		}
 
 		// Callbacks served on the right day and not before they occur

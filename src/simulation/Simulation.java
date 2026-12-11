@@ -23,6 +23,10 @@ public class Simulation {
 		this.insertion = new Insertion(instance);
 	}
 	
+	public Insertion getInsertion() {
+		return insertion;
+	}
+	
 	public int getDeferredCallbacks() {
 		return deferredCallbacks;
 	}
