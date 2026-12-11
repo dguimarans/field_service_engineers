@@ -435,7 +435,8 @@ public class Insertion {
 	}
 
 	// Schedules a callback that occurs on working day dayEvent at local time t (minutes since shift start).
-	// Returns the planned tasks that were displaced and could not be rescheduled in the same route.
+	// Returns the planned tasks that were displaced and could not be rescheduled in the same route,
+	// or null if the callback cannot be served on that day.
 	public ArrayList<Integer> scheduleCallback(Solution solution, Task callback, int dayEvent, int t) {
 		ArrayList<Integer> affectedRoutes = solution.getRoutesByDay(dayEvent);
 
@@ -462,6 +463,8 @@ public class Insertion {
 			if(!tasksToSchedule.isEmpty()) System.out.println("Displaced tasks remaining: " + tasksToSchedule);
 		} else {
 			// No route of this day can serve the callback: create a new route for a free FSE
+			// (null is returned if there is none, so the callback can be deferred)
+			if(!hasFreeSlot(solution, dayEvent)) return null;
 			Route route = new Route(instance.getShiftDuration());
 			route.setStartOffset(t);
 			route.addTask(callback.getTaskID(), 0, 0, 0, callback.getDuration());

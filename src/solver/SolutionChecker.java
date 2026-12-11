@@ -107,8 +107,10 @@ public class SolutionChecker {
 			int day = callback.getTimeEvent() / 1440;
 			int t = callback.getTimeEvent() % 1440;
 			if(t >= shiftEnd || t + callback.getDuration() > shiftEnd) { day++; t = 0; }
-			if(mappedDay[r] != day)
+			// A callback that no FSE can serve on its day is deferred dynamically to a later day (start >= 0 there)
+			if(mappedDay[r] < day)
 				violations.add("Callback " + callback.getTaskID() + " served on day " + mappedDay[r] + " instead of day " + day);
+			if(mappedDay[r] > day) t = 0;
 			int pos = routes.get(r).getRouteTasks().indexOf(callback.getTaskID());
 			if(routes.get(r).getStartTimes().get(pos) < t)
 				violations.add("Callback " + callback.getTaskID() + " starts at " + routes.get(r).getStartTimes().get(pos) + " before its call time " + t);

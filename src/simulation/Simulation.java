@@ -52,24 +52,38 @@ public class Simulation {
 			int dayEvent = timeEvent / 1440;
 			int t = timeEvent % 1440;
 			
-			// Callbacks that arrive after the shift ends (or that cannot finish within the shift of
-			// the day they occur) are deferred to the beginning of the next day.
-			if(t >= shift || t + callback.getDuration() > shift) {
-				System.out.println("Callback " + callback.getTaskID() + " (day " + dayEvent + ", t = " + t
-						+ ", duration " + callback.getDuration() + ") cannot be served within the shift: deferred to day " + (dayEvent + 1));
-				deferredCallbacks++;
+			boolean deferred = false;
+			ArrayList<Integer> tasksToSchedule = null;
+			
+			// A callback is deferred to the beginning of the next day if it arrives after the shift ends, cannot
+			// finish within the shift of the day it occurs, or if no FSE (nor a free one) can serve it that day.
+			while(true) {
+				if(t >= shift || t + callback.getDuration() > shift) {
+					System.out.println("Callback " + callback.getTaskID() + " (day " + dayEvent + ", t = " + t
+							+ ", duration " + callback.getDuration() + ") cannot be served within the shift: deferred to day " + (dayEvent + 1));
+					if(!deferred) deferredCallbacks++;
+					deferred = true;
+					dayEvent++;
+					t = 0;
+				}
+				
+				if(dayEvent >= days) {
+					System.err.println("Error: callback " + callback.getTaskID() + " is beyond the planning horizon (day " + dayEvent + ").");
+					break;
+				}
+				
+				System.out.println(callback.getTaskID() + " - Day: " + dayEvent + " - t: " + t);
+				
+				tasksToSchedule = insertion.scheduleCallback(solution, callback, dayEvent, t);
+				if(tasksToSchedule != null) break;
+				
+				System.out.println("Callback " + callback.getTaskID() + " cannot be served on day " + dayEvent + ": deferred to day " + (dayEvent + 1));
+				if(!deferred) deferredCallbacks++;
+				deferred = true;
 				dayEvent++;
 				t = 0;
 			}
-			
-			if(dayEvent >= days) {
-				System.err.println("Error: callback " + callback.getTaskID() + " is beyond the planning horizon (day " + dayEvent + ").");
-				continue;
-			}
-			
-			System.out.println(callback.getTaskID() + " - Day: " + dayEvent + " - t: " + t);
-
-			ArrayList<Integer> tasksToSchedule = insertion.scheduleCallback(solution, callback, dayEvent, t);
+			if(tasksToSchedule == null) continue;
 			int selectedRoute = insertion.getLastSelectedRoute();
 
 			// Handle displaced tasks that couldn't fit in the same route
