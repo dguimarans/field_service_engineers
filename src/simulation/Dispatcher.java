@@ -101,10 +101,9 @@ public class Dispatcher {
 		// Effective call time of every callback (same deferral rule as Simulation)
 		HashMap<Integer, Integer> effDay = new HashMap<Integer, Integer>(), effT = new HashMap<Integer, Integer>();
 		for(Task cb : instance.getCallbacks().values()) {
-			int day = cb.getTimeEvent() / 1440, t = cb.getTimeEvent() % 1440;
-			if(t >= shift || t + cb.getDuration() > shift) { day++; t = 0; }
-			effDay.put(cb.getTaskID(), day);
-			effT.put(cb.getTaskID(), t);
+			int eff = CallbackTime.effectiveCallTime(instance, cb);
+			effDay.put(cb.getTaskID(), eff / 1440);
+			effT.put(cb.getTaskID(), eff % 1440);
 		}
 
 		HashSet<Integer> done = new HashSet<Integer>();
@@ -184,6 +183,7 @@ public class Dispatcher {
 			for(int i = 0; i < k; i++) {
 				if(f[i].tasks.isEmpty()) continue;
 				Route route = new Route(shift);
+				route.setStartOffset(f[i].starts.get(0)); // log-in at the first job's start
 				route.setRouteTasks(f[i].tasks);
 				route.setStartTimes(f[i].starts);
 				route.setEndTimes(f[i].ends);

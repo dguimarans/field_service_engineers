@@ -111,11 +111,19 @@ public class DisruptionMetrics {
 		return last != null ? last : snapshot(solution);
 	}
 
-	private static HashMap<Integer, int[]> locate(int[][][] s) {
+	// Original job ID (a dummy created by a suspension maps to the planned job it was split from).
+	private int orig(int id) {
+		return instance.getOriginalTaskId(id);
+	}
+
+	// Position {resource, day} of every original job. A job split into several pieces is located by its first piece
+	// (earliest day, then lowest resource, then earliest in the route).
+	private HashMap<Integer, int[]> locate(int[][][] s) {
 		HashMap<Integer, int[]> pos = new HashMap<Integer, int[]>();
-		for(int r = 0; r < s.length; r++)
-			for(int d = 0; d < s[r].length; d++)
-				for(int id : s[r][d]) pos.put(id, new int[] { r, d });
+		int rows = rowsOf(s);
+		for(int d = 0; d < days; d++)
+			for(int r = 0; r < rows; r++)
+				for(int id : get(s, r, d)) if(!pos.containsKey(orig(id))) pos.put(orig(id), new int[] { r, d });
 		return pos;
 	}
 
@@ -153,18 +161,22 @@ public class DisruptionMetrics {
 
 	// ---------------------------------------------------------------- M2
 
+	// Executed jobs are original jobs: all pieces of a suspended job count once, judged by its first piece (earliest day,
+	// then lowest resource). A job is known in the morning if its original job was in that FSE's plan for that day.
 	private int[] m2Counts(int kind) { // kind 0 = all executed jobs, 1 = planned jobs only, 2 = callbacks only
 		int[][][] f = finalSnap();
 		int known = 0, total = 0;
-		for(int r = 0; r < f.length; r++) {
-			for(int d = 0; d < f[r].length; d++) {
-				for(int id : f[r][d]) {
+		HashSet<Integer> seen = new HashSet<Integer>();
+		for(int d = 0; d < days; d++) {
+			for(int r = 0; r < f.length; r++) {
+				for(int raw : get(f, r, d)) {
+					int id = orig(raw);
+					if(!seen.add(id)) continue;
 					boolean isTask = instance.getTasks().containsKey(id), isCb = instance.getCallbacks().containsKey(id);
 					if(kind == 1 && !isTask) continue;
 					if(kind == 2 && !isCb) continue;
 					total++;
-					int[] morning = get(startOfDay[d], r, d);
-					for(int x : morning) if(x == id) { known++; break; }
+					for(int x : get(startOfDay[d], r, d)) if(orig(x) == id) { known++; break; }
 				}
 			}
 		}
@@ -225,10 +237,9 @@ public class DisruptionMetrics {
 	}
 
 	// Response time of every callback found in a route: (day*1440 + start) - (call day*1440 + call time), using the
-	// deferral rule of Simulation (callbacks that cannot finish within the shift are called at 0 of the next day).
+	// static deferral rule of CallbackTime (dynamic deferrals count as response time).
 	public static ResponseStats responseTimes(Instance instance, Solution solution) {
 		ResponseStats st = new ResponseStats();
-		int shift = instance.getShiftDuration();
 		int[][] m = solution.getResourceDayRoute();
 		int[] dayOfRoute = new int[solution.getRoutes().size()];
 		Arrays.fill(dayOfRoute, -1);
@@ -239,9 +250,7 @@ public class DisruptionMetrics {
 			for(int i = 0; i < route.getRouteTasks().size(); i++) {
 				Task cb = instance.getCallbacks().get(route.getRouteTasks().get(i));
 				if(cb == null) continue;
-				int day = cb.getTimeEvent() / 1440, t = cb.getTimeEvent() % 1440;
-				if(t >= shift || t + cb.getDuration() > shift) { day++; t = 0; }
-				st.add(cb.getPriority(), dayOfRoute[r] * 1440 + route.getStartTimes().get(i) - (day * 1440 + t));
+				st.add(cb.getPriority(), dayOfRoute[r] * 1440 + route.getStartTimes().get(i) - CallbackTime.effectiveCallTime(instance, cb));
 			}
 		}
 		return st;
