@@ -5,6 +5,7 @@ import java.util.Hashtable;
 
 import problem.Instance;
 import problem.Task;
+import simulation.CallbackTime;
 
 public class SolutionChecker {
 
@@ -26,8 +27,9 @@ public class SolutionChecker {
 		return instance.getCallback(id);
 	}
 
+	// High priority callback, or job of a pair of collaborative callbacks in which either job is high priority
 	private boolean isHighPriorityCallback(int id) {
-		return instance.getCallbacks().containsKey(id) && instance.getCallback(id).getPriority() == 3;
+		return instance.getCallbacks().containsKey(id) && CallbackTime.isHighPriority(instance, instance.getCallback(id));
 	}
 
 	// Returns the list of violations (empty if the solution is feasible). Collaboration issues are stored as warnings.
@@ -157,13 +159,12 @@ public class SolutionChecker {
 		for(Task callback : instance.getCallbacks().values()) {
 			Integer r = routeOf.get(callback.getTaskID());
 			if(r == null || mapped[r] != 1) continue;
-			int day = callback.getTimeEvent() / 1440;
-			int t = callback.getTimeEvent() % 1440;
-			boolean high = isHighPriorityCallback(callback.getTaskID());
-			if(!high && (t >= shiftEnd || t + callback.getDuration() > shiftEnd)) { day++; t = 0; }
+			int effectiveTime = CallbackTime.handlingTime(instance, callback);
+			int day = effectiveTime / 1440;
+			int t = effectiveTime % 1440;
 			// A callback that no FSE can serve on its day is deferred dynamically to a later day (start >= 0 there).
 			// High priority callbacks are never deferred.
-			if(high ? mappedDay[r] != day : mappedDay[r] < day)
+			if(CallbackTime.isHighPriority(instance, callback) ? mappedDay[r] != day : mappedDay[r] < day)
 				violations.add("Callback " + callback.getTaskID() + " served on day " + mappedDay[r] + " instead of day " + day);
 			if(mappedDay[r] > day) t = 0;
 			int pos = routes.get(r).getRouteTasks().indexOf(callback.getTaskID());
@@ -179,7 +180,8 @@ public class SolutionChecker {
 			if(ra == null || rb == null || mapped[ra] != 1 || mapped[rb] != 1) continue;
 			int ea = routes.get(ra).getEndTimes().get(routes.get(ra).getRouteTasks().indexOf(a));
 			int eb = routes.get(rb).getEndTimes().get(routes.get(rb).getRouteTasks().indexOf(b));
-			if(ea != eb) warnings.add("Collaborative tasks " + a + " and " + b + " end at different times (" + ea + " vs " + eb + ")");
+			if(ra.equals(rb)) violations.add("Collaborative tasks " + a + " and " + b + " are on the same route " + ra);
+			if(ea != eb) violations.add("Collaborative tasks " + a + " and " + b + " end at different times (" + ea + " vs " + eb + ")");
 			if(mappedDay[ra] != mappedDay[rb])
 				violations.add("Collaborative tasks " + a + " (day " + mappedDay[ra] + ") and " + b + " (day " + mappedDay[rb] + ") are on different days");
 		}

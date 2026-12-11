@@ -49,31 +49,36 @@ public class Simulation {
 			}
 		});
 		
-		int shift = instance.getShiftDuration();
 		int days = solution.getResourceDayRoute()[0].length;
 
+		ArrayList<Integer> scheduledWithPartner = new ArrayList<Integer>();
+		
 		for (Task callback : callbacks) {
-			int timeEvent = callback.getTimeEvent();
-			int dayEvent = timeEvent / 1440;
-			int t = timeEvent % 1440;
+			if(scheduledWithPartner.contains(callback.getTaskID())) continue;
+			
+			// A callback with a partner callback is scheduled together with it
+			Task partner = null;
+			if(instance.isCollaboration(callback.getTaskID()) && instance.getCallbacks().containsKey(instance.getCollabPair(callback.getTaskID())))
+				partner = instance.getCallback(instance.getCollabPair(callback.getTaskID()));
+			
+			int effectiveTime = CallbackTime.handlingTime(instance, callback);
+			int dayEvent = effectiveTime / 1440;
+			int t = effectiveTime % 1440;
 			
 			boolean deferred = false;
+			if(effectiveTime != callback.getTimeEvent()) {
+				System.out.println("Callback " + callback.getTaskID() + " (day " + callback.getTimeEvent() / 1440 + ", t = " + callback.getTimeEvent() % 1440
+						+ ", duration " + callback.getDuration() + ") cannot be served within the shift: deferred to day " + dayEvent);
+				deferredCallbacks += partner == null ? 1 : 2;
+				deferred = true;
+			}
+			boolean scheduled = false;
 			ArrayList<Integer> tasksToSchedule = null;
 			
-			// A callback is deferred to the beginning of the next day if it arrives after the shift ends, cannot
-			// finish within the shift of the day it occurs, or if no FSE (nor a free one) can serve it that day.
-			// High priority callbacks are never deferred: they are served on their day, with overtime if needed.
-			boolean high = callback.getPriority() == 3;
+			// A callback (or a pair of collaborative callbacks) that no FSE (nor a free one) can serve on its day is
+			// deferred to the beginning of the next day. High priority callbacks are never deferred: they are served
+			// on their day, with overtime if needed (see CallbackTime).
 			while(true) {
-				if(!high && (t >= shift || t + callback.getDuration() > shift)) {
-					System.out.println("Callback " + callback.getTaskID() + " (day " + dayEvent + ", t = " + t
-							+ ", duration " + callback.getDuration() + ") cannot be served within the shift: deferred to day " + (dayEvent + 1));
-					if(!deferred) deferredCallbacks++;
-					deferred = true;
-					dayEvent++;
-					t = 0;
-				}
-				
 				if(dayEvent >= days) {
 					System.err.println("Error: callback " + callback.getTaskID() + " is beyond the planning horizon (day " + dayEvent + ").");
 					break;
@@ -81,16 +86,25 @@ public class Simulation {
 				
 				System.out.println(callback.getTaskID() + " - Day: " + dayEvent + " - t: " + t);
 				
-				tasksToSchedule = insertion.scheduleCallback(solution, callback, dayEvent, t);
-				if(tasksToSchedule != null) break;
+				if(partner != null) {
+					scheduled = insertion.scheduleCollaborativeCallbacks(solution, callback, partner, dayEvent, t);
+				} else {
+					tasksToSchedule = insertion.scheduleCallback(solution, callback, dayEvent, t);
+					scheduled = tasksToSchedule != null;
+				}
+				if(scheduled) break;
 				
 				System.out.println("Callback " + callback.getTaskID() + " cannot be served on day " + dayEvent + ": deferred to day " + (dayEvent + 1));
-				if(!deferred) deferredCallbacks++;
+				if(!deferred) deferredCallbacks += partner == null ? 1 : 2;
 				deferred = true;
 				dayEvent++;
 				t = 0;
 			}
-			if(tasksToSchedule == null) continue;
+			if(partner != null) {
+				scheduledWithPartner.add(partner.getTaskID());
+				continue;
+			}
+			if(!scheduled) continue;
 			int selectedRoute = insertion.getLastSelectedRoute();
 
 			// Handle displaced tasks that couldn't fit in the same route
