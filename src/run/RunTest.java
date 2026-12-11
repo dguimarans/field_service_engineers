@@ -64,6 +64,8 @@ public class RunTest {
 		System.out.println("Warnings: " + checker.getWarnings().size());
 		for(int i = 0; i < Math.min(20, checker.getWarnings().size()); i++)
 			System.out.println("  " + checker.getWarnings().get(i));
+	
+		simulation.getMetrics().print();
 	}
 
 }
