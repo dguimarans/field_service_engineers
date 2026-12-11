@@ -1,0 +1,132 @@
+package solver;
+
+import java.util.ArrayList;
+import java.util.Hashtable;
+
+import problem.Instance;
+import problem.Task;
+
+public class SolutionChecker {
+
+	private Instance instance;
+	private ArrayList<String> warnings;
+
+	public SolutionChecker(Instance instance) {
+		this.instance = instance;
+		this.warnings = new ArrayList<String>();
+	}
+
+	public ArrayList<String> getWarnings() {
+		return warnings;
+	}
+
+	private Task getTask(int id) {
+		if(instance.getTasks().containsKey(id)) return instance.getTask(id);
+		return instance.getCallback(id);
+	}
+
+	// Returns the list of violations (empty if the solution is feasible). Collaboration issues are stored as warnings.
+	public ArrayList<String> check(Solution solution) {
+		ArrayList<String> violations = new ArrayList<String>();
+		warnings.clear();
+		int shift = instance.getShiftDuration();
+		ArrayList<Route> routes = solution.getRoutes();
+
+		// Every task and callback exactly once
+		Hashtable<Integer, Integer> count = new Hashtable<Integer, Integer>();
+		Hashtable<Integer, Integer> routeOf = new Hashtable<Integer, Integer>();
+		for(int r = 0; r < routes.size(); r++) {
+			for(Integer task : routes.get(r).getRouteTasks()) {
+				count.put(task, count.containsKey(task) ? count.get(task) + 1 : 1);
+				routeOf.put(task, r);
+			}
+		}
+		for(Integer id : instance.getTasks().keySet())
+			if(!count.containsKey(id)) violations.add("Task " + id + " is not scheduled");
+		for(Integer id : instance.getCallbacks().keySet())
+			if(!count.containsKey(id)) violations.add("Callback " + id + " is not scheduled");
+		for(Integer id : count.keySet()) {
+			if(count.get(id) > 1) violations.add("Task " + id + " is scheduled " + count.get(id) + " times");
+			if(!instance.getTasks().containsKey(id) && !instance.getCallbacks().containsKey(id))
+				violations.add("Unknown task " + id + " in a route");
+		}
+
+		// Route feasibility
+		for(int r = 0; r < routes.size(); r++) {
+			Route route = routes.get(r);
+			int n = route.getRouteTasks().size();
+			if(n == 0) continue;
+			if(route.getStartTimes().size() != n || route.getEndTimes().size() != n) {
+				violations.add("Route " + r + " has inconsistent start/end times");
+				continue;
+			}
+			if(route.getEndTimes().get(n - 1) > shift)
+				violations.add("Route " + r + " ends at " + route.getEndTimes().get(n - 1) + " > " + shift);
+			if(route.getStartTimes().get(0) < 0) violations.add("Route " + r + " starts before 0");
+			for(int i = 0; i < n; i++) {
+				Task task = getTask(route.getRouteTasks().get(i));
+				if(route.getEndTimes().get(i) - route.getStartTimes().get(i) != task.getDuration())
+					violations.add("Route " + r + ": task " + task.getTaskID() + " has wrong duration");
+				if(i > 0) {
+					Task prev = getTask(route.getRouteTasks().get(i - 1));
+					int trav = instance.getTravTime(prev.getLocation(), task.getLocation());
+					if(route.getStartTimes().get(i) < route.getEndTimes().get(i - 1) + trav)
+						violations.add("Route " + r + ": task " + task.getTaskID() + " starts at " + route.getStartTimes().get(i)
+								+ " before " + (route.getEndTimes().get(i - 1) + trav) + " (previous end + travel)");
+				}
+			}
+		}
+
+		// Mapping of routes to (resource, day)
+		int[][] matrix = solution.getResourceDayRoute();
+		int[] mapped = new int[routes.size()];
+		int[] mappedDay = new int[routes.size()];
+		for(int i = 0; i < matrix.length; i++) {
+			for(int j = 0; j < matrix[i].length; j++) {
+				int r = matrix[i][j];
+				if(r >= 0) {
+					if(r >= routes.size()) violations.add("Resource " + i + ", day " + j + " holds unknown route " + r);
+					else { mapped[r]++; mappedDay[r] = j; }
+				}
+			}
+		}
+		for(int r = 0; r < routes.size(); r++) {
+			if(routes.get(r).getRouteTasks().isEmpty()) continue;
+			if(mapped[r] != 1) violations.add("Route " + r + " is mapped to " + mapped[r] + " (resource, day) slots");
+			else {
+				ArrayList<Integer> byDay = solution.getRoutesByDay(mappedDay[r]);
+				if(byDay == null || !byDay.contains(r)) violations.add("Route " + r + " is missing in routesByDay(" + mappedDay[r] + ")");
+			}
+		}
+
+		// Callbacks served on the right day and not before they occur
+		int shiftEnd = shift;
+		for(Task callback : instance.getCallbacks().values()) {
+			Integer r = routeOf.get(callback.getTaskID());
+			if(r == null || mapped[r] != 1) continue;
+			int day = callback.getTimeEvent() / 1440;
+			int t = callback.getTimeEvent() % 1440;
+			if(t >= shiftEnd || t + callback.getDuration() > shiftEnd) { day++; t = 0; }
+			if(mappedDay[r] != day)
+				violations.add("Callback " + callback.getTaskID() + " served on day " + mappedDay[r] + " instead of day " + day);
+			int pos = routes.get(r).getRouteTasks().indexOf(callback.getTaskID());
+			if(routes.get(r).getStartTimes().get(pos) < t)
+				violations.add("Callback " + callback.getTaskID() + " starts at " + routes.get(r).getStartTimes().get(pos) + " before its call time " + t);
+		}
+
+		// Collaborations: same day is a violation, different end times only a warning
+		for(Integer a : instance.getCollaborations().keySet()) {
+			int b = instance.getCollabPair(a);
+			if(a > b) continue;
+			Integer ra = routeOf.get(a), rb = routeOf.get(b);
+			if(ra == null || rb == null || mapped[ra] != 1 || mapped[rb] != 1) continue;
+			int ea = routes.get(ra).getEndTimes().get(routes.get(ra).getRouteTasks().indexOf(a));
+			int eb = routes.get(rb).getEndTimes().get(routes.get(rb).getRouteTasks().indexOf(b));
+			if(ea != eb) warnings.add("Collaborative tasks " + a + " and " + b + " end at different times (" + ea + " vs " + eb + ")");
+			if(mappedDay[ra] != mappedDay[rb])
+				violations.add("Collaborative tasks " + a + " (day " + mappedDay[ra] + ") and " + b + " (day " + mappedDay[rb] + ") are on different days");
+		}
+
+		return violations;
+	}
+}

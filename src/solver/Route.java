@@ -15,6 +15,7 @@ public class Route {
 	private int capacityTime;
 	
 	private int lastEndTime;
+	private int startOffset;
 	
 	private ArrayList<Integer> routeTasks;
 	private ArrayList<Integer> startTimes;
@@ -32,6 +33,7 @@ public class Route {
 		this.availableTime = capacityTime - this.totalTime;
 		
 		this.lastEndTime = 0;
+		this.startOffset = 0;
 			
 		this.routeTasks = new ArrayList<Integer>();
 		this.startTimes = new ArrayList<Integer>();
@@ -78,6 +80,21 @@ public class Route {
 	
 	public int getLastEndTime() {
 		return lastEndTime;
+	}
+	
+	public int getStartOffset() {
+		return startOffset;
+	}
+	
+	// Sets the time at which the FSE logs in on an empty route. This time is not counted as waiting time.
+	public void setStartOffset(int offset) {
+		if(!routeTasks.isEmpty()) {
+			System.err.println("Error: start offset can only be set on an empty route.");
+			return;
+		}
+		this.startOffset = offset;
+		this.lastEndTime = offset;
+		updateAvailableTime();
 	}
 
 
@@ -232,9 +249,9 @@ public class Route {
 		updateWaitingTime(waitTime);
 		updateWorkingTime(workTime);
 		updateTotalTime();
-		updateAvailableTime();
 		
 		updateLastEndTime(travTime,waitTime,workTime);
+		updateAvailableTime();
 	}
 	
 	
@@ -259,7 +276,7 @@ public class Route {
 	}
 	
 	public void updateAvailableTime() {
-		this.availableTime = capacityTime - totalTime;
+		this.availableTime = capacityTime - lastEndTime;
 	}
 	
 	
@@ -296,6 +313,7 @@ public class Route {
 		this.availableTime = capacityTime - this.totalTime;
 		
 		this.lastEndTime = 0;
+		this.startOffset = 0;
 			
 		this.routeTasks.clear();
 		this.startTimes.clear();;
