@@ -20,6 +20,7 @@ public class Route {
 	private ArrayList<Integer> routeTasks;
 	private ArrayList<Integer> startTimes;
 	private ArrayList<Integer> endTimes;
+	private ArrayList<Integer> redirections;
 	
 	private boolean collaborative;
 	
@@ -38,6 +39,7 @@ public class Route {
 		this.routeTasks = new ArrayList<Integer>();
 		this.startTimes = new ArrayList<Integer>();
 		this.endTimes = new ArrayList<Integer>();
+		this.redirections = new ArrayList<Integer>();
 		
 		this.collaborative = false;
 	}
@@ -227,8 +229,28 @@ public class Route {
 		return this.routeTasks.get(position);
 	}
 
+	// Time the FSE had already spent travelling towards another job when it was redirected to this task. It is
+	// counted as travel time, not as waiting time.
+	public int getRedirection(int position) {
+		return position < redirections.size() ? redirections.get(position) : 0;
+	}
+	
+	public int getTotalRedirection() {
+		int sum = 0;
+		for(Integer redirection : redirections) sum += redirection;
+		return sum;
+	}
+	
+	// Adds a task reached after a redirection: waitTime is the whole gap before the start and redirection of it
+	// is counted as travel time instead of waiting time.
+	public void addTask(int task, int distance, int travTime, int waitTime, int workTime, int redirection) {
+		addTask(task, distance, travTime + redirection, waitTime - redirection, workTime);
+		redirections.set(redirections.size() - 1, redirection);
+	}
+
 	public void addTask(int task, int distance, int travTime, int waitTime, int workTime) {
 		routeTasks.add(task);
+		redirections.add(0);
 		startTimes.add(lastEndTime + travTime + waitTime);
 		endTimes.add(lastEndTime + travTime + waitTime + workTime);
 		updateValues(distance, travTime, waitTime, workTime);
@@ -318,6 +340,7 @@ public class Route {
 		this.routeTasks.clear();
 		this.startTimes.clear();;
 		this.endTimes.clear();;
+		this.redirections.clear();
 		
 		this.collaborative = false;
 	}

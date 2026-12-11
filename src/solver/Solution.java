@@ -146,6 +146,22 @@ public class Solution {
 		this.numberRoutes = numRoutes;
 	}
 	
+	// Minutes worked after the shift end (high priority callbacks only), over all routes
+	public int getOvertime() {
+		int sum = 0;
+		for(Route route : routes)
+			if(!route.getRouteTasks().isEmpty()) sum += Math.max(0, route.getLastEndTime() - route.getCapacityTime());
+		return sum;
+	}
+	
+	// Number of routes (route-days) that end after the shift end
+	public int getOvertimeRoutes() {
+		int count = 0;
+		for(Route route : routes)
+			if(!route.getRouteTasks().isEmpty() && route.getLastEndTime() > route.getCapacityTime()) count++;
+		return count;
+	}
+	
 	public void printSolution() {
 		System.out.println("Route\tTrav\tWait\tWork\tTotal\tTasks\n-----\t----\t----\t----\t-----\t-----");
 		for(int i = 0; i < routes.size(); i++)

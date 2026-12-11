@@ -22,6 +22,9 @@ public class Instance {
 	private Hashtable<Integer,Task> tasks;
 	private Hashtable<Integer,Task> callbacks;
 	private Hashtable<Integer, Integer> collaborations;
+	private Hashtable<Integer,Task> dummies;
+	private Hashtable<Integer, Integer> dummySource;
+	private int nextDummyId = 10000;
 	
 	public Instance(String instanceName) {
 		this.instanceName = instanceName;
@@ -32,6 +35,8 @@ public class Instance {
 		this.tasks = new Hashtable<Integer, Task>();
 		this.callbacks = new Hashtable<Integer, Task>();
 		this.collaborations = new Hashtable<Integer, Integer>();
+		this.dummies = new Hashtable<Integer, Task>();
+		this.dummySource = new Hashtable<Integer, Integer>();
 		
 		readInstance();
 	}
@@ -128,6 +133,38 @@ public class Instance {
 	}
 
 
+	// Dummy jobs hold the remaining part of a suspended maintenance job. They are kept apart from the
+	// planned tasks (getTasks()), which always contains the original jobs only.
+	public int addDummyTask(int sourceId, int location, int duration) {
+		int id = nextDummyId++;
+		dummies.put(id, new Task(id, location, duration, 1));
+		dummySource.put(id, sourceId);
+		return id;
+	}
+	
+	public Hashtable<Integer, Task> getDummies() {
+		return dummies;
+	}
+	
+	public Task getDummy(int i) {
+		return dummies.get(i);
+	}
+	
+	public boolean isDummy(int i) {
+		return dummies.containsKey(i);
+	}
+	
+	// The job (dummy or original) that was suspended to create the dummy
+	public int getDummySource(int i) {
+		return dummySource.get(i);
+	}
+	
+	// The original planned job of a dummy (or the task itself)
+	public int getOriginalTaskId(int i) {
+		while(dummySource.containsKey(i)) i = dummySource.get(i);
+		return i;
+	}
+	
 	public Hashtable<Integer, Integer> getCollaborations() {
 		return collaborations;
 	}

@@ -50,9 +50,11 @@ public class RunTest {
 			}
 		}
 		System.out.println("FSEs:\t" + fses);
+		CallbackStats.print(instance, solution, simulation);
 		
 		SolutionChecker checker = new SolutionChecker(instance);
 		ArrayList<String> violations = checker.check(solution);
+		System.out.println("Overtime:\t" + solution.getOvertime() + " min in " + solution.getOvertimeRoutes() + " route-days");
 		if(violations.isEmpty()) System.out.println("Feasibility: OK");
 		else {
 			System.out.println("Feasibility: " + violations.size() + " violations");
