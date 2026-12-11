@@ -16,6 +16,7 @@ public class Simulation {
 	private Insertion insertion;
 	
 	private int deferredCallbacks = 0;
+	private DisruptionMetrics metrics;
 
 	public Simulation(Instance instance, Solution solution) {
 		this.instance = instance;
@@ -25,6 +26,10 @@ public class Simulation {
 	
 	public Insertion getInsertion() {
 		return insertion;
+	}
+	
+	public DisruptionMetrics getMetrics() {
+		return metrics;
 	}
 	
 	// Callbacks deferred statically or dynamically, and pending callbacks displaced to a later day
@@ -52,7 +57,8 @@ public class Simulation {
 		int days = solution.getResourceDayRoute()[0].length;
 
 		ArrayList<Integer> scheduledWithPartner = new ArrayList<Integer>();
-		
+		metrics = new DisruptionMetrics(instance, solution);
+
 		for (Task callback : callbacks) {
 			if(scheduledWithPartner.contains(callback.getTaskID())) continue;
 			
@@ -86,6 +92,7 @@ public class Simulation {
 				
 				System.out.println(callback.getTaskID() + " - Day: " + dayEvent + " - t: " + t);
 				
+				metrics.beforeCallback(dayEvent);
 				if(partner != null) {
 					scheduled = insertion.scheduleCollaborativeCallbacks(solution, callback, partner, dayEvent, t);
 				} else {
@@ -102,6 +109,7 @@ public class Simulation {
 			}
 			if(partner != null) {
 				scheduledWithPartner.add(partner.getTaskID());
+				if(scheduled) metrics.afterCallback(dayEvent);
 				continue;
 			}
 			if(!scheduled) continue;
@@ -112,7 +120,9 @@ public class Simulation {
 				System.out.println("Handling " + tasksToSchedule.size() + " displaced tasks...");
 				insertion.rescheduleDisplaced(solution, tasksToSchedule, dayEvent, t, selectedRoute);
 			}
+			metrics.afterCallback(dayEvent);
 		}
+		metrics.finish();
 	}
 
 }
