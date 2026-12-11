@@ -237,7 +237,8 @@ public class DisruptionMetrics {
 	}
 
 	// Response time of every callback found in a route: (day*1440 + start) - (call day*1440 + call time), using the
-	// static deferral rule of CallbackTime (dynamic deferrals count as response time).
+	// static deferral rule of CallbackTime (dynamic deferrals count as response time). High priority callbacks are
+	// never deferred: their response is measured from the call time.
 	public static ResponseStats responseTimes(Instance instance, Solution solution) {
 		ResponseStats st = new ResponseStats();
 		int[][] m = solution.getResourceDayRoute();
@@ -250,7 +251,7 @@ public class DisruptionMetrics {
 			for(int i = 0; i < route.getRouteTasks().size(); i++) {
 				Task cb = instance.getCallbacks().get(route.getRouteTasks().get(i));
 				if(cb == null) continue;
-				st.add(cb.getPriority(), dayOfRoute[r] * 1440 + route.getStartTimes().get(i) - CallbackTime.effectiveCallTime(instance, cb));
+				st.add(cb.getPriority(), dayOfRoute[r] * 1440 + route.getStartTimes().get(i) - CallbackTime.handlingTime(instance, cb));
 			}
 		}
 		return st;
