@@ -95,6 +95,22 @@ public class SolutionChecker {
 			}
 		}
 
+		// Travel, work and waiting times of each route must match its schedule
+		for(int r = 0; r < routes.size(); r++) {
+			Route route = routes.get(r);
+			int n = route.getRouteTasks().size();
+			if(n == 0 || route.getStartTimes().size() != n || route.getEndTimes().size() != n) continue;
+			int travel = route.getTotalRedirection(), work = 0;
+			for(int i = 0; i < n; i++) {
+				work += route.getEndTimes().get(i) - route.getStartTimes().get(i);
+				if(i > 0) travel += instance.getTravTime(getTask(route.getRouteTasks().get(i - 1)).getLocation(), getTask(route.getRouteTasks().get(i)).getLocation());
+			}
+			int wait = route.getEndTimes().get(n - 1) - route.getStartOffset() - travel - work;
+			if(route.getTravelTime() != travel) violations.add("Route " + r + " reports travel time " + route.getTravelTime() + " but its schedule gives " + travel);
+			if(route.getWorkingTime() != work) violations.add("Route " + r + " reports working time " + route.getWorkingTime() + " but its schedule gives " + work);
+			if(route.getWaitingTime() != wait) violations.add("Route " + r + " reports waiting time " + route.getWaitingTime() + " but its schedule gives " + wait);
+		}
+
 		// Mapping of routes to (resource, day)
 		int[][] matrix = solution.getResourceDayRoute();
 		int[] mapped = new int[routes.size()];

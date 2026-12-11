@@ -646,7 +646,10 @@ public class Insertion {
 			}
 			int arrival = route.getLastEndTime() + travTime;
 			int duration = old.getEndTimes().get(k) - old.getStartTimes().get(k);
-			route.addTask(tasks.get(k), distance, travTime, old.getStartTimes().get(k) - arrival, duration);
+			int credit = 0;
+			if(k > 0 && route.getRouteTasks().get(route.getRouteTasks().size() - 1).equals(tasks.get(k - 1)))
+				credit = Math.min(old.getRedirection(k), old.getStartTimes().get(k) - arrival);
+			route.addTask(tasks.get(k), distance, travTime, old.getStartTimes().get(k) - arrival, duration, credit);
 			lastLocation = task.getLocation();
 		}
 		return route;
@@ -678,11 +681,6 @@ public class Insertion {
 		}
 		
 		int lastLocation = -1;
-		if(c.prefixLast < 0) {
-			// The FSE is at the location of the first job and has not worked yet
-			route.setStartOffset(t);
-			lastLocation = c.startLocation;
-		}
 		
 		for(int k = 0; k < order.size(); k++) {
 			int o = order.get(k);
@@ -703,6 +701,10 @@ public class Insertion {
 			}
 			Task task = getTaskOrCallback(id);
 			
+			// No job before: the FSE has not logged in yet and does so at the location of its first job
+			if(k == 0 && c.prefixLast < 0)
+				route.setStartOffset(o == -1 ? t : originalStart);
+			
 			int distance = 0, travTime = 0;
 			if(lastLocation >= 0) {
 				distance = instance.getDistance(lastLocation, task.getLocation());
@@ -718,8 +720,11 @@ public class Insertion {
 				// An FSE that finished its job and was travelling to the next one is redirected: the time
 				// already spent travelling counts as travel time instead of waiting time
 				if(k == c.prefixLast + 1 && c.prefixLast >= 0 && c.cutEnd < 0 && c.prefixLast + 1 < tasks.size()) {
+					// The FSE left the finished job when it had to, to reach the next job at its start time
 					int nextLocation = getTaskOrCallback(tasks.get(c.prefixLast + 1)).getLocation();
-					redirection = Math.max(0, Math.min(t - old.getEndTimes().get(c.prefixLast), instance.getTravTime(lastLocation, nextLocation)));
+					int travelToNext = instance.getTravTime(lastLocation, nextLocation);
+					int departure = old.getStartTimes().get(c.prefixLast + 1) - travelToNext;
+					redirection = Math.max(0, Math.min(t - departure, travelToNext));
 					redirection = Math.min(redirection, start - arrival);
 				}
 			} else if(o == -2) {
@@ -728,7 +733,10 @@ public class Insertion {
 				if(pinned && arrival > originalStart) return null;
 				start = Math.max(arrival, originalStart);
 			}
-			route.addTask(id, distance, travTime + redirection, start - arrival - redirection, duration);
+			// A redirection credit stays valid as long as the previous job is the same as before
+			if(o >= 0 && k > 0 && order.get(k - 1) == o - 1)
+				redirection = Math.min(old.getRedirection(o), start - arrival);
+			route.addTask(id, distance, travTime, start - arrival, duration, redirection);
 			lastLocation = task.getLocation();
 		}
 		return route;
