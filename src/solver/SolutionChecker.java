@@ -27,8 +27,9 @@ public class SolutionChecker {
 		return instance.getCallback(id);
 	}
 
+	// High priority callback, or job of a pair of collaborative callbacks in which either job is high priority
 	private boolean isHighPriorityCallback(int id) {
-		return instance.getCallbacks().containsKey(id) && instance.getCallback(id).getPriority() == 3;
+		return instance.getCallbacks().containsKey(id) && CallbackTime.isHighPriority(instance, instance.getCallback(id));
 	}
 
 	// Returns the list of violations (empty if the solution is feasible). Collaboration issues are stored as warnings.

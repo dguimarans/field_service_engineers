@@ -449,7 +449,8 @@ public class Insertion {
 	public boolean scheduleCollaborativeCallbacks(Solution solution, Task a, Task b, int dayEvent, int t) {
 		callTimes.put(a.getTaskID(), new int[] { dayEvent, t });
 		callTimes.put(b.getTaskID(), new int[] { dayEvent, t });
-		boolean high = a.getPriority() == 3;
+		// The pair is high priority if either job is
+		boolean high = a.getPriority() == 3 || b.getPriority() == 3;
 		
 		pairFreeSlots = 0;
 		for(int[] row : solution.getResourceDayRoute())
@@ -462,8 +463,8 @@ public class Insertion {
 		// Individual candidates (earliest start of each job on each route)
 		Candidate[][] indiv = new Candidate[2][routes.size()];
 		for(int i = 0; i < routes.size(); i++) {
-			indiv[0][i] = buildCandidate(solution.getRoutes().get(routes.get(i)), routes.get(i), a, t, a.getPriority() == 3, -1);
-			indiv[1][i] = buildCandidate(solution.getRoutes().get(routes.get(i)), routes.get(i), b, t, b.getPriority() == 3, -1);
+			indiv[0][i] = buildCandidate(solution.getRoutes().get(routes.get(i)), routes.get(i), a, t, high, -1);
+			indiv[1][i] = buildCandidate(solution.getRoutes().get(routes.get(i)), routes.get(i), b, t, high, -1);
 		}
 		
 		PairPlan best = null;
@@ -481,8 +482,12 @@ public class Insertion {
 		}
 		// 3. Two new routes
 		if(best == null) best = evaluatePair(solution, routes, indiv, a, b, -1, -1, t);
+		// 4. A high priority pair is always served on its day: if it cannot be served within the shift, overtime is
+		// allowed on both routes
+		if(best == null && high) best = selectPairWithOvertime(solution, routes, a, b, t);
 		
 		if(best == null) {
+			if(high) System.err.println("Error: high priority collaborative callbacks " + a.getTaskID() + " and " + b.getTaskID() + " cannot be served on day " + dayEvent);
 			return false;
 		}
 		
@@ -529,8 +534,50 @@ public class Insertion {
 		return cand.end < best.end ? cand : best;
 	}
 	
-	// Plan with job a on routes[ia] and job b on routes[ib] (-1: a new route). Returns null if infeasible.
+	// Selects the plan that minimises response time (start of the longer job - call time) + total overtime of both
+	// routes (end of the last job after the shift end), over all pairs of routes of the day with overtime allowed and
+	// new routes on free FSEs. Ties: smaller response, then lower route indices (new routes last).
+	private PairPlan selectPairWithOvertime(Solution solution, ArrayList<Integer> routes, Task a, Task b, int t) {
+		int shift = instance.getShiftDuration();
+		Candidate[][] indiv = new Candidate[2][routes.size()];
+		for(int i = 0; i < routes.size(); i++) {
+			indiv[0][i] = buildCandidate(solution.getRoutes().get(routes.get(i)), routes.get(i), a, t, true, -1, true);
+			indiv[1][i] = buildCandidate(solution.getRoutes().get(routes.get(i)), routes.get(i), b, t, true, -1, true);
+		}
+		PairPlan best = null;
+		int bestCost = Integer.MAX_VALUE, bestResponse = Integer.MAX_VALUE;
+		for(int i = 0; i <= routes.size(); i++) {
+			for(int j = 0; j <= routes.size(); j++) {
+				int ia = i < routes.size() ? i : -1, ib = j < routes.size() ? j : -1;
+				if(ia >= 0 && ia == ib) continue;
+				PairPlan plan = evaluatePair(solution, routes, indiv, a, b, ia, ib, t, true);
+				if(plan == null) continue;
+				int response = plan.end - Math.max(a.getDuration(), b.getDuration()) - t;
+				int overtime = Math.max(0, (ia >= 0 ? plan.ca.route.getLastEndTime() : plan.end) - shift)
+						+ Math.max(0, (ib >= 0 ? plan.cb.route.getLastEndTime() : plan.end) - shift);
+				int cost = response + overtime;
+				// Plans are visited by increasing route indices (new routes last), so ties keep the first one
+				if(cost < bestCost || (cost == bestCost && response < bestResponse)) {
+					best = plan;
+					bestCost = cost;
+					bestResponse = response;
+				}
+			}
+		}
+		if(best != null) System.out.println("High priority collaborative callbacks " + a.getTaskID() + " and " + b.getTaskID()
+				+ " served with overtime " + (bestCost - bestResponse) + " (response " + bestResponse + ")");
+		return best;
+	}
+	
 	private PairPlan evaluatePair(Solution solution, ArrayList<Integer> routes, Candidate[][] indiv, Task a, Task b, int ia, int ib, int t) {
+		return evaluatePair(solution, routes, indiv, a, b, ia, ib, t, false);
+	}
+	
+	// Plan with job a on routes[ia] and job b on routes[ib] (-1: a new route). Returns null if infeasible.
+	// With overtime, the jobs may end after the shift end (only high priority callbacks may)
+	private PairPlan evaluatePair(Solution solution, ArrayList<Integer> routes, Candidate[][] indiv, Task a, Task b, int ia, int ib, int t,
+			boolean overtime) {
+		boolean high = a.getPriority() == 3 || b.getPriority() == 3;
 		int startA = t, startB = t, travel = 0;
 		if(ia >= 0) {
 			if(indiv[0][ia].route == null) return null;
@@ -548,16 +595,16 @@ public class Insertion {
 		if(((ia < 0 ? 1 : 0) + (ib < 0 ? 1 : 0)) > pairFreeSlots) return null;
 		
 		for(int iteration = 0; iteration < 10; iteration++) {
-			if(end > instance.getShiftDuration()) return null;
+			if(!overtime && end > instance.getShiftDuration()) return null;
 			Candidate ca = null, cb = null;
 			int newEnd = end;
 			if(ia >= 0) {
-				ca = buildCandidate(solution.getRoutes().get(routes.get(ia)), routes.get(ia), a, t, a.getPriority() == 3, end - a.getDuration());
+				ca = buildCandidate(solution.getRoutes().get(routes.get(ia)), routes.get(ia), a, t, high, end - a.getDuration(), overtime);
 				if(ca.route == null) return null;
 				newEnd = Math.max(newEnd, ca.callbackStart + a.getDuration());
 			}
 			if(ib >= 0) {
-				cb = buildCandidate(solution.getRoutes().get(routes.get(ib)), routes.get(ib), b, t, b.getPriority() == 3, end - b.getDuration());
+				cb = buildCandidate(solution.getRoutes().get(routes.get(ib)), routes.get(ib), b, t, high, end - b.getDuration(), overtime);
 				if(cb.route == null) return null;
 				newEnd = Math.max(newEnd, cb.callbackStart + b.getDuration());
 			}
@@ -566,6 +613,8 @@ public class Insertion {
 				continue;
 			}
 			if((ca != null && !ca.feasible) || (cb != null && !cb.feasible)) return null;
+			if(overtime && ((ca != null && !onlyHighPriorityOvertime(ca.route)) || (cb != null && !onlyHighPriorityOvertime(cb.route))))
+				return null;
 			PairPlan plan = new PairPlan();
 			plan.ra = ia;
 			plan.rb = ib;
@@ -619,8 +668,12 @@ public class Insertion {
 		return true;
 	}
 	
+	// High priority callback, or job of a pair of collaborative callbacks in which either job is high priority
 	private boolean isHighPriorityCallback(int id) {
-		return instance.getCallbacks().containsKey(id) && instance.getCallback(id).getPriority() == 3;
+		if(!instance.getCallbacks().containsKey(id)) return false;
+		if(instance.getCallback(id).getPriority() == 3) return true;
+		int partner = instance.isCollaboration(id) ? instance.getCollabPair(id) : -1;
+		return instance.getCallbacks().containsKey(partner) && instance.getCallback(partner).getPriority() == 3;
 	}
 	
 	private Candidate buildCandidate(Route old, int routeIndex, Task callback, int t, boolean high, int minStart) {

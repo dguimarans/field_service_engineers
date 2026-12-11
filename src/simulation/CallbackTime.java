@@ -40,10 +40,12 @@ public class CallbackTime {
 		return timeEvent;
 	}
 	
-	// High priority callbacks (emergencies) are served on the day they occur, after the shift end if needed
+	// High priority callbacks (emergencies) are served on the day they occur, after the shift end if needed. A pair of
+	// collaborative callbacks is high priority if either job is.
 	public static boolean isHighPriority(Instance instance, Task callback) {
+		if(callback.getPriority() == 3) return true;
 		int id = callback.getTaskID();
-		if(instance.isCollaboration(id) && instance.getCallbacks().containsKey(instance.getCollabPair(id))) return false;
-		return callback.getPriority() == 3;
+		return instance.isCollaboration(id) && instance.getCallbacks().containsKey(instance.getCollabPair(id))
+				&& instance.getCallback(instance.getCollabPair(id)).getPriority() == 3;
 	}
 }
