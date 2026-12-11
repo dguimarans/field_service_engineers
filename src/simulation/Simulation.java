@@ -27,8 +27,9 @@ public class Simulation {
 		return insertion;
 	}
 	
+	// Callbacks deferred statically or dynamically, and pending callbacks displaced to a later day
 	public int getDeferredCallbacks() {
-		return deferredCallbacks;
+		return deferredCallbacks + insertion.getDisplacedCallbacksDeferred();
 	}
 	
 	public int getCallbackRoutesCreated() {
@@ -61,8 +62,10 @@ public class Simulation {
 			
 			// A callback is deferred to the beginning of the next day if it arrives after the shift ends, cannot
 			// finish within the shift of the day it occurs, or if no FSE (nor a free one) can serve it that day.
+			// High priority callbacks are never deferred: they are served on their day, with overtime if needed.
+			boolean high = callback.getPriority() == 3;
 			while(true) {
-				if(t >= shift || t + callback.getDuration() > shift) {
+				if(!high && (t >= shift || t + callback.getDuration() > shift)) {
 					System.out.println("Callback " + callback.getTaskID() + " (day " + dayEvent + ", t = " + t
 							+ ", duration " + callback.getDuration() + ") cannot be served within the shift: deferred to day " + (dayEvent + 1));
 					if(!deferred) deferredCallbacks++;

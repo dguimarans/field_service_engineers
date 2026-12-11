@@ -447,10 +447,16 @@ public class Insertion {
 	
 	private int suspensions = 0;
 	private int dummiesCreated = 0;
+	private int displacedCallbacksDeferred = 0;
 	private Hashtable<Integer, int[]> callTimes = new Hashtable<Integer, int[]>();
 	
 	public int getSuspensions() {
 		return suspensions;
+	}
+	
+	// Pending callbacks displaced to a later day (not deferred before)
+	public int getDisplacedCallbacksDeferred() {
+		return displacedCallbacksDeferred;
 	}
 	
 	public int getDummiesCreated() {
@@ -482,6 +488,16 @@ public class Insertion {
 			else if(cand.travelFromCurrent != best.travelFromCurrent) better = cand.travelFromCurrent < best.travelFromCurrent;
 			else better = cand.routeIndex < best.routeIndex;
 			if(better) best = cand;
+		}
+		
+		// A high priority callback is always served on its day. If no route (nor a new route on a free FSE) can serve
+		// it within the shift, the FSE that minimises response time + overtime serves it, possibly after the shift end
+		if(best == null && high && (!hasFreeSlot(solution, dayEvent) || t + callback.getDuration() > instance.getShiftDuration())) {
+			best = selectWithOvertime(solution, affectedRoutes, callback, dayEvent, t);
+			if(best == null && !hasFreeSlot(solution, dayEvent)) {
+				System.err.println("Error: high priority callback " + callback.getTaskID() + " cannot be served on day " + dayEvent);
+				return null;
+			}
 		}
 
 		ArrayList<Integer> tasksToSchedule = new ArrayList<Integer>();
@@ -528,7 +544,58 @@ public class Insertion {
 		return tasksToSchedule;
 	}
 	
+	// Selects, among all routes of the day with overtime allowed and a new route on a free FSE, the one that minimises
+	// response time (start - call time) + overtime (end of the route's last job after the shift end); ties: smaller
+	// response, then lower route index. On the selected route the callback follows the current job (and the high
+	// priority callbacks already waiting); everything else after it is displaced, except pinned collaborative tasks.
+	// Returns null if a new route is the best option (or there is no option).
+	private Candidate selectWithOvertime(Solution solution, ArrayList<Integer> affectedRoutes, Task callback, int dayEvent, int t) {
+		int shift = instance.getShiftDuration();
+		Candidate best = null;
+		int bestCost = Integer.MAX_VALUE, bestResponse = Integer.MAX_VALUE;
+		for(Integer routeIndex : affectedRoutes) {
+			Route old = solution.getRoutes().get(routeIndex);
+			if(old.getRouteTasks().isEmpty()) continue;
+			Candidate cand = buildCandidate(old, routeIndex, callback, t, true, true);
+			if(cand.route == null || !onlyHighPriorityOvertime(cand.route)) continue;
+			int response = cand.callbackStart - t;
+			int cost = response + Math.max(0, cand.route.getLastEndTime() - shift);
+			if(best == null || cost < bestCost || (cost == bestCost && (response < bestResponse
+					|| (response == bestResponse && routeIndex < best.routeIndex)))) {
+				best = cand;
+				bestCost = cost;
+				bestResponse = response;
+			}
+		}
+		// A new route starts the callback at t (response 0) and has the highest index
+		int newRouteCost = Math.max(0, t + callback.getDuration() - shift);
+		if(hasFreeSlot(solution, dayEvent) && (best == null || newRouteCost < bestCost || (newRouteCost == bestCost && bestResponse > 0)))
+			best = null;
+		if(best != null) System.out.println("High priority callback " + callback.getTaskID() + " served on route " + best.routeIndex
+				+ " with overtime " + Math.max(0, best.route.getLastEndTime() - shift) + " (response " + bestResponse + ")");
+		else System.out.println("High priority callback " + callback.getTaskID() + " served on a new route with overtime " + newRouteCost);
+		return best;
+	}
+	
+	// True if every job of the route that ends after the shift end is a high priority callback
+	private boolean onlyHighPriorityOvertime(Route route) {
+		for(int i = 0; i < route.getRouteTasks().size(); i++)
+			if(route.getEndTimes().get(i) > route.getCapacityTime() && !isHighPriorityCallback(route.getRouteTasks().get(i)))
+				return false;
+		return true;
+	}
+	
+	private boolean isHighPriorityCallback(int id) {
+		return instance.getCallbacks().containsKey(id) && instance.getCallback(id).getPriority() == 3;
+	}
+	
 	private Candidate buildCandidate(Route old, int routeIndex, Task callback, int t, boolean high) {
+		return buildCandidate(old, routeIndex, callback, t, high, false);
+	}
+	
+	// With overtime, pending medium priority callbacks after the current job are displaced as well, and the route
+	// may end after the shift end
+	private Candidate buildCandidate(Route old, int routeIndex, Task callback, int t, boolean high, boolean overtime) {
 		Candidate cand = new Candidate();
 		cand.routeIndex = routeIndex;
 		cand.old = old;
@@ -564,7 +631,8 @@ public class Insertion {
 		// Items after the prefix: callbacks and collaborative tasks are kept (collaborative tasks are
 		// pinned to their original start), the other planned tasks are displaced
 		for(int i = scanFrom; i < tasks.size(); i++) {
-			if(instance.getCallbacks().containsKey(tasks.get(i)) || instance.getCollaborations().containsKey(tasks.get(i)))
+			if((instance.getCallbacks().containsKey(tasks.get(i)) && (!overtime || isHighPriorityCallback(tasks.get(i))))
+					|| instance.getCollaborations().containsKey(tasks.get(i)))
 				cand.kept.add(i);
 			else cand.displaced.add(tasks.get(i));
 		}
@@ -596,7 +664,7 @@ public class Insertion {
 			if(route != null) {
 				cand.route = route;
 				cand.position = position;
-				cand.feasible = route.getLastEndTime() <= route.getCapacityTime();
+				cand.feasible = overtime || route.getLastEndTime() <= route.getCapacityTime();
 				break;
 			}
 		}
@@ -627,7 +695,8 @@ public class Insertion {
 						Task data = getTaskOrCallback(candidate);
 						int trav = instance.getTravTime(lastLocation, data.getLocation());
 						int end = route.getLastEndTime() + trav + data.getDuration();
-						if(end + instance.getTravTime(data.getLocation(), task.getLocation()) <= nextStart && trav < bestTravel) {
+						if(end + instance.getTravTime(data.getLocation(), task.getLocation()) <= nextStart
+								&& end <= old.getCapacityTime() && trav < bestTravel) {
 							bestTravel = trav;
 							bestTask = candidate;
 						}
@@ -895,9 +964,12 @@ public class Insertion {
 		int[][] matrix = solution.getResourceDayRoute();
 		int days = matrix[0].length;
 		
-		for(Integer task : tasks)
+		ArrayList<Integer> callbacks = new ArrayList<Integer>();
+		for(Integer task : tasks) {
 			if(instance.getCollaborations().containsKey(task))
 				System.err.println("Error: collaborative task " + task + " must not be displaced.");
+			if(instance.getCallbacks().containsKey(task)) callbacks.add(task);
+		}
 		
 		int resource = -1;
 		for(int r = 0; r < matrix.length; r++)
@@ -972,6 +1044,26 @@ public class Insertion {
 		}
 		
 		if(!tasks.isEmpty()) System.err.println("Error: displaced tasks could not be scheduled within the horizon: " + tasks);
+		
+		// Pending medium priority callbacks displaced by a high priority callback served with overtime may move to a
+		// later day: they count as deferred and are handled from the start of that day
+		for(Integer callback : callbacks) {
+			int[] call = callTimes.get(callback);
+			int newDay = dayOf(solution, callback);
+			if(call == null || newDay <= call[0]) continue;
+			System.out.println("  Callback " + callback + " displaced to day " + newDay);
+			if(call[0] == instance.getCallback(callback).getTimeEvent() / 1440) displacedCallbacksDeferred++;
+			callTimes.put(callback, new int[] { newDay, 0 });
+		}
+	}
+	
+	// Day of the route that holds the task (-1 if none)
+	private int dayOf(Solution solution, int task) {
+		int[][] matrix = solution.getResourceDayRoute();
+		for(int i = 0; i < matrix.length; i++)
+			for(int j = 0; j < matrix[i].length; j++)
+				if(matrix[i][j] >= 0 && solution.getRoutes().get(matrix[i][j]).getRouteTasks().contains(task)) return j;
+		return -1;
 	}
 
 	// Helper method to get a task whether it's a regular task or callback

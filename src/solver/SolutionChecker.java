@@ -26,6 +26,10 @@ public class SolutionChecker {
 		return instance.getCallback(id);
 	}
 
+	private boolean isHighPriorityCallback(int id) {
+		return instance.getCallbacks().containsKey(id) && instance.getCallback(id).getPriority() == 3;
+	}
+
 	// Returns the list of violations (empty if the solution is feasible). Collaboration issues are stored as warnings.
 	public ArrayList<String> check(Solution solution) {
 		ArrayList<String> violations = new ArrayList<String>();
@@ -76,8 +80,13 @@ public class SolutionChecker {
 				violations.add("Route " + r + " has inconsistent start/end times");
 				continue;
 			}
-			if(route.getEndTimes().get(n - 1) > shift)
-				violations.add("Route " + r + " ends at " + route.getEndTimes().get(n - 1) + " > " + shift);
+			// Only high priority callbacks may end after the shift (overtime)
+			for(int i = 0; i < n; i++) {
+				if(route.getEndTimes().get(i) > shift && !isHighPriorityCallback(route.getRouteTasks().get(i))) {
+					violations.add("Route " + r + ": task " + route.getRouteTasks().get(i) + " ends at " + route.getEndTimes().get(i) + " > " + shift);
+					break;
+				}
+			}
 			if(route.getStartTimes().get(0) < 0) violations.add("Route " + r + " starts before 0");
 			for(int i = 0; i < n; i++) {
 				Task task = getTask(route.getRouteTasks().get(i));
@@ -150,9 +159,11 @@ public class SolutionChecker {
 			if(r == null || mapped[r] != 1) continue;
 			int day = callback.getTimeEvent() / 1440;
 			int t = callback.getTimeEvent() % 1440;
-			if(t >= shiftEnd || t + callback.getDuration() > shiftEnd) { day++; t = 0; }
-			// A callback that no FSE can serve on its day is deferred dynamically to a later day (start >= 0 there)
-			if(mappedDay[r] < day)
+			boolean high = isHighPriorityCallback(callback.getTaskID());
+			if(!high && (t >= shiftEnd || t + callback.getDuration() > shiftEnd)) { day++; t = 0; }
+			// A callback that no FSE can serve on its day is deferred dynamically to a later day (start >= 0 there).
+			// High priority callbacks are never deferred.
+			if(high ? mappedDay[r] != day : mappedDay[r] < day)
 				violations.add("Callback " + callback.getTaskID() + " served on day " + mappedDay[r] + " instead of day " + day);
 			if(mappedDay[r] > day) t = 0;
 			int pos = routes.get(r).getRouteTasks().indexOf(callback.getTaskID());
