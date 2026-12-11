@@ -159,8 +159,11 @@ public class SolutionChecker {
 			if(r == null || mapped[r] != 1) continue;
 			int day = callback.getTimeEvent() / 1440;
 			int t = callback.getTimeEvent() % 1440;
-			boolean high = isHighPriorityCallback(callback.getTaskID());
-			if(!high && (t >= shiftEnd || t + callback.getDuration() > shiftEnd)) { day++; t = 0; }
+			int duration = callback.getDuration();
+			boolean pair = instance.isCollaboration(callback.getTaskID()) && instance.getCallbacks().containsKey(instance.getCollabPair(callback.getTaskID()));
+			if(pair) duration = Math.max(duration, instance.getCallback(instance.getCollabPair(callback.getTaskID())).getDuration());
+			boolean high = !pair && isHighPriorityCallback(callback.getTaskID());
+			if(!high && (t >= shiftEnd || t + duration > shiftEnd)) { day++; t = 0; }
 			// A callback that no FSE can serve on its day is deferred dynamically to a later day (start >= 0 there).
 			// High priority callbacks are never deferred.
 			if(high ? mappedDay[r] != day : mappedDay[r] < day)
@@ -179,7 +182,8 @@ public class SolutionChecker {
 			if(ra == null || rb == null || mapped[ra] != 1 || mapped[rb] != 1) continue;
 			int ea = routes.get(ra).getEndTimes().get(routes.get(ra).getRouteTasks().indexOf(a));
 			int eb = routes.get(rb).getEndTimes().get(routes.get(rb).getRouteTasks().indexOf(b));
-			if(ea != eb) warnings.add("Collaborative tasks " + a + " and " + b + " end at different times (" + ea + " vs " + eb + ")");
+			if(ra.equals(rb)) violations.add("Collaborative tasks " + a + " and " + b + " are on the same route " + ra);
+			if(ea != eb) violations.add("Collaborative tasks " + a + " and " + b + " end at different times (" + ea + " vs " + eb + ")");
 			if(mappedDay[ra] != mappedDay[rb])
 				violations.add("Collaborative tasks " + a + " (day " + mappedDay[ra] + ") and " + b + " (day " + mappedDay[rb] + ") are on different days");
 		}
