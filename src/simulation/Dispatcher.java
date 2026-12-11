@@ -26,9 +26,19 @@ import solver.SolutionChecker;
  * Collaborative pairs: the FSE picking one job also takes the partner to the other active FSE that can arrive earliest;
  * both start at the latest arrival (and not before the release of either job) and end together (the shorter job starts
  * later). If no FSE can do the pair within the shift, the job is skipped for now.
+ * Policy (planned job choice): SHORTEST / LONGEST / CLOSEST (see Policy); the original dispatcher is CLOSEST.
+ * High-priority (3) callbacks are never deferred: if nobody can finish one within the shift it is served the same day with
+ * overtime by the FSE(s) minimising response + overtime (see tryOvertime); late callbacks are therefore medium ones only.
  * Callbacks not served on their (possibly deferred) day are carried to the next day and counted as late.
  */
 public class Dispatcher {
+
+	/** Which pending planned job an FSE takes next (callbacks are handled identically in all policies). */
+	public enum Policy {
+		SHORTEST, // shortest duration (ties: nearest, lowest ID)
+		LONGEST,  // longest duration (ties: nearest, lowest ID)
+		CLOSEST   // nearest to the current location (ties: shortest, lowest ID); at log-in the shortest job
+	}
 
 	private static class FSE {
 		int free;
@@ -42,6 +52,7 @@ public class Dispatcher {
 	private final Instance instance;
 	private final int shift;
 	private final int days;
+	private final Policy policy;
 
 	// Result of the last run(K)
 	private int fses;
@@ -52,11 +63,17 @@ public class Dispatcher {
 	private ArrayList<String> violations = new ArrayList<String>();
 
 	public Dispatcher(Instance instance) {
+		this(instance, Policy.CLOSEST);
+	}
+
+	public Dispatcher(Instance instance, Policy policy) {
+		this.policy = policy;
 		this.instance = instance;
 		this.shift = instance.getShiftDuration();
 		this.days = instance.getResources().get(0).getStartShift().length;
 	}
 
+	public Policy getPolicy() { return policy; }
 	public int getFses() { return fses; }
 	public Solution getSolution() { return solution; }
 	public int getLateCallbacks() { return lateCallbacks; }
@@ -101,7 +118,7 @@ public class Dispatcher {
 		// Effective call time of every callback (same deferral rule as Simulation)
 		HashMap<Integer, Integer> effDay = new HashMap<Integer, Integer>(), effT = new HashMap<Integer, Integer>();
 		for(Task cb : instance.getCallbacks().values()) {
-			int eff = CallbackTime.effectiveCallTime(instance, cb);
+			int eff = effectiveTime(cb);
 			effDay.put(cb.getTaskID(), eff / 1440);
 			effT.put(cb.getTaskID(), eff % 1440);
 		}
@@ -153,12 +170,12 @@ public class Dispatcher {
 				Collections.sort(pl, new Comparator<Integer>() {
 					public int compare(Integer a, Integer b) {
 						Task x = job(a), y = job(b);
-						if(loc >= 0) {
-							int ta = travel(loc, x.getLocation()), tb = travel(loc, y.getLocation());
-							if(ta != tb) return Integer.compare(ta, tb);
-						}
-						if(x.getDuration() != y.getDuration())
-							return loc >= 0 ? Integer.compare(y.getDuration(), x.getDuration()) : Integer.compare(x.getDuration(), y.getDuration());
+						int tr = 0;
+						if(loc >= 0) tr = Integer.compare(travel(loc, x.getLocation()), travel(loc, y.getLocation()));
+						int du = Integer.compare(x.getDuration(), y.getDuration());
+						if(policy == Policy.LONGEST) du = -du;
+						if(policy == Policy.CLOSEST && loc >= 0) { if(tr != 0) return tr; if(du != 0) return du; }
+						else { if(du != 0) return du; if(tr != 0) return tr; }
 						return Integer.compare(a, b);
 					}
 				});
@@ -167,6 +184,7 @@ public class Dispatcher {
 				for(int pass = 0; pass < 2 && !assigned; pass++) {
 					for(int id : (pass == 0 ? cbs : pl)) {
 						if(tryAssign(f, cur, id, d, done, effDay, effT)) { assigned = true; break; }
+						if(pass == 0 && highPriority(id) && tryOvertime(f, id, d, done, effDay, effT)) { assigned = true; break; }
 					}
 				}
 				if(assigned) continue;
@@ -177,6 +195,12 @@ public class Dispatcher {
 					if(!done.contains(id) && effDay.get(id) == d && effT.get(id) > T) next = Math.min(next, effT.get(id));
 				if(next != Integer.MAX_VALUE) me.free = next;
 				else me.active = false;
+			}
+
+			// high-priority callbacks of today that nobody could take (all FSEs closed): serve them with overtime
+			for(int id : pendingCb) {
+				if(done.contains(id) || !highPriority(id) || effDay.get(id) > d) continue;
+				tryOvertime(f, id, d, done, effDay, effT);
 			}
 
 			// close the day: one route per FSE with >= 1 job
@@ -264,6 +288,80 @@ public class Dispatcher {
 		done.add(id);
 		done.add(pid);
 		return true;
+	}
+
+	private boolean highPriority(int id) {
+		Task t = job(id);
+		if(t.getPriority() == 3) return true;
+		if(instance.isCollaboration(id)) {
+			Task p = job(instance.getCollabPair(id));
+			return p != null && instance.getCallbacks().containsKey(p.getTaskID()) && p.getPriority() == 3;
+		}
+		return false;
+	}
+
+	// Call time after deferral: high-priority callbacks (and pairs containing one) are never deferred to the next day.
+	private int effectiveTime(Task cb) {
+		return CallbackTime.handlingTime(instance, cb);
+	}
+
+	// Serves a released high-priority callback (or pair) with overtime when no FSE can finish it within the shift:
+	// the FSE(s) minimising response time + overtime (ties: smaller response, lower index). Those FSEs do nothing after it.
+	// Returns false if some FSE can still do it within the shift (it will take it when free) or it cannot be done.
+	private boolean tryOvertime(FSE[] f, int id, int d, HashSet<Integer> done,
+			HashMap<Integer, Integer> effDay, HashMap<Integer, Integer> effT) {
+		Task a = job(id);
+		int relA = release(id, d, effDay, effT);
+		if(relA == Integer.MAX_VALUE) return false;
+		boolean pair = instance.isCollaboration(id);
+		int pid = pair ? instance.getCollabPair(id) : -1;
+		Task p = pair ? job(pid) : null;
+		if(pair && (p == null || done.contains(pid))) return false;
+		int relP = pair ? release(pid, d, effDay, effT) : 0;
+		if(relP == Integer.MAX_VALUE) return false;
+		int bestCost = Integer.MAX_VALUE, bestResp = Integer.MAX_VALUE, bg1 = -1, bg2 = -1, bs = 0, be = 0;
+		boolean fits = false;
+		for(int g1 = 0; g1 < f.length; g1++) {
+			int arr1 = f[g1].loc < 0 ? f[g1].free : f[g1].free + travel(f[g1].loc, a.getLocation());
+			for(int g2 = pair ? 0 : g1; g2 < (pair ? f.length : g1 + 1); g2++) {
+				if(pair && g2 == g1) continue;
+				int s, e;
+				if(pair) {
+					int arr2 = f[g2].loc < 0 ? f[g2].free : f[g2].free + travel(f[g2].loc, p.getLocation());
+					s = Math.max(Math.max(arr1, arr2), Math.max(relA, relP));
+					e = s + Math.max(a.getDuration(), p.getDuration());
+				} else {
+					s = Math.max(arr1, relA);
+					e = s + a.getDuration();
+				}
+				if(e <= shift) { fits = true; continue; }
+				int resp = s - (pair ? Math.max(relA, relP) : relA);
+				int cost = resp + (e - shift);
+				if(cost < bestCost || (cost == bestCost && resp < bestResp)) {
+					bestCost = cost; bestResp = resp; bg1 = g1; bg2 = g2; bs = s; be = e;
+				}
+			}
+		}
+		if(fits || bg1 < 0) return false;
+		if(pair) {
+			commit(f[bg1], id, be - a.getDuration(), be);
+			commit(f[bg2], pid, be - p.getDuration(), be);
+			f[bg2].active = false;
+			done.add(pid);
+		} else commit(f[bg1], id, bs, be);
+		f[bg1].active = false;
+		done.add(id);
+		return true;
+	}
+
+	// Total minutes worked after the end of the shift (only high-priority callbacks may cause it).
+	public static int overtime(Solution s, int shift) {
+		int ot = 0;
+		for(Route r : s.getRoutes()) {
+			int n = r.getEndTimes().size();
+			if(n > 0) ot += Math.max(0, r.getEndTimes().get(n - 1) - shift);
+		}
+		return ot;
 	}
 
 	// Local release time of a job on day d (0 for planned jobs and carried callbacks; MAX if not yet called).
