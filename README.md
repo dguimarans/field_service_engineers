@@ -332,6 +332,10 @@ Key extension points in `Insertion.java`:
 
 ## References
 
+### Paper
+
+- Grzybowska, H. and Guimarans, D. "Real-Time Field Service Engineer Scheduling Problem with Emergencies and Collaborations: a Simulation-Optimization Approach". Preprint, Zenodo. [https://doi.org/10.5281/zenodo.25298632](https://doi.org/10.5281/zenodo.25298632)
+
 ### Conference Presentations
 
 - **EURO 2016** (Poznan, Poland): "Real-Time Field Service Engineer Scheduling Problem with Emergencies and Collaborations: A Simulation-Optimization Approach"
@@ -342,13 +346,15 @@ Key extension points in `Insertion.java`:
 If you use this code in your research, please cite:
 
 ```bibtex
-@inproceedings{grzybowska2016realtime,
+@misc{grzybowska2026realtime,
   author    = {Grzybowska, Hanna and Guimarans, Daniel},
   title     = {Real-Time Field Service Engineer Scheduling Problem with
-               Emergencies and Collaborations: A Simulation-Optimization Approach},
-  booktitle = {Proceedings of EURO 2016},
-  year      = {2016},
-  address   = {Poznan, Poland}
+               Emergencies and Collaborations: a Simulation-Optimization Approach},
+  year      = {2026},
+  publisher = {Zenodo},
+  note      = {Preprint. Presented at the 96th Annual Meeting of the
+               Transportation Research Board (TRB), Washington, DC, 2017},
+  doi       = {10.5281/zenodo.25298632}
 }
 ```
 

@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this code in your research, please cite the paper below."
+title: "Real-Time Field Service Engineer Scheduling with Emergencies and Collaborations"
+type: software
+authors:
+  - family-names: Guimarans
+    given-names: Daniel
+    orcid: "https://orcid.org/0000-0002-5268-7241"
+repository-code: "https://github.com/dguimarans/field_service_engineers"
+license: MIT
+preferred-citation:
+  type: generic
+  title: "Real-Time Field Service Engineer Scheduling Problem with Emergencies and Collaborations: a Simulation-Optimization Approach"
+  authors:
+    - family-names: Grzybowska
+      given-names: Hanna
+      orcid: "https://orcid.org/0000-0003-2614-5964"
+    - family-names: Guimarans
+      given-names: Daniel
+      orcid: "https://orcid.org/0000-0002-5268-7241"
+  year: 2026
+  publisher:
+    name: Zenodo
+  doi: 10.5281/zenodo.25298632
+  url: "https://doi.org/10.5281/zenodo.25298632"
